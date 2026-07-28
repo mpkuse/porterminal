@@ -29,12 +29,13 @@ done
 
 SCRIPT_DIR=$(CDPATH= cd -P -- "$(dirname -- "$porterminal_script_source")" && pwd)
 COMMAND_NAME=${0##*/}
-UV_BIN="$HOME/.local/bin/uv"
+UV_BIN="${PORTERMINAL_UV_BIN:-$HOME/.local/bin/uv}"
 HOST="${PORTERMINAL_LOCALHOST_HOST:-127.0.0.1}"
 PORT="${PORTERMINAL_LOCALHOST_PORT:-3444}"
-CONFIG_FILE="$SCRIPT_DIR/.ptn/run-on-localhost.yaml"
+CONFIG_FILE="${PORTERMINAL_CONFIG_PATH:-$SCRIPT_DIR/.ptn/run-on-localhost.yaml}"
 SNIPPETS_FILE=""
 PROMPT_PASSWORD=0
+PASSWORD_STDIN=0
 
 usage() {
     cat <<EOF
@@ -51,8 +52,15 @@ Options:
   --bind ADDRESS  Alias for --host
   --port PORT     Bind port (default: $PORT)
   --snippets PATH Path to a JSON snippets file for the Quick Commands modal
-  --uv PATH       Path to uv (default: $HOME/.local/bin/uv)
+  --password-stdin
+                  Read one password line from stdin, save its bcrypt hash in
+                  the selected config, and start without an interactive prompt
+  --uv PATH       Path to uv (default: $UV_BIN)
   -h, --help      Show this help
+
+Environment:
+  PORTERMINAL_CONFIG_PATH  Config file (default: $SCRIPT_DIR/.ptn/run-on-localhost.yaml)
+  PORTERMINAL_UV_BIN       Default uv executable (default: $HOME/.local/bin/uv)
 
 Examples:
   $COMMAND_NAME
@@ -93,6 +101,10 @@ while [ "$#" -gt 0 ]; do
             fi
             SNIPPETS_FILE="$2"
             shift 2
+            ;;
+        --password-stdin)
+            PASSWORD_STDIN=1
+            shift
             ;;
         --uv)
             if [ "$#" -lt 2 ]; then
@@ -139,7 +151,19 @@ if [ ! -x "$UV_BIN" ]; then
     exit 1
 fi
 
-mkdir -p "$SCRIPT_DIR/.ptn"
+if [ "$PASSWORD_STDIN" = "1" ]; then
+    if ! IFS= read -r PORTERMINAL_LOCALHOST_PASSWORD; then
+        echo "Could not read password from stdin" >&2
+        exit 1
+    fi
+    if [ -z "$PORTERMINAL_LOCALHOST_PASSWORD" ]; then
+        echo "Password from stdin must not be empty" >&2
+        exit 1
+    fi
+    export PORTERMINAL_LOCALHOST_PASSWORD
+fi
+
+mkdir -p "$(dirname -- "$CONFIG_FILE")"
 
 export UV_CACHE_DIR="${UV_CACHE_DIR:-$SCRIPT_DIR/.uv-cache}"
 export UV_PYTHON_INSTALL_DIR="${UV_PYTHON_INSTALL_DIR:-$SCRIPT_DIR/.uv-python}"
@@ -149,7 +173,8 @@ export PORTERMINAL_ALLOW_SHUTDOWN=1
 
 cd "$SCRIPT_DIR"
 
-"$UV_BIN" run python - "$CONFIG_FILE" "$HOST" "$PORT" <<'PY'
+"$UV_BIN" run python - "$CONFIG_FILE" "$HOST" "$PORT" "$PASSWORD_STDIN" <<'PY'
+import os
 from pathlib import Path
 import sys
 
@@ -158,6 +183,7 @@ import yaml
 config_path = Path(sys.argv[1])
 host = sys.argv[2]
 port = int(sys.argv[3])
+password_stdin = sys.argv[4] == "1"
 
 if config_path.exists():
     data = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
@@ -171,12 +197,23 @@ server["port"] = port
 security = data.setdefault("security", {})
 security.setdefault("require_password", False)
 security.setdefault("max_auth_attempts", 5)
+if password_stdin:
+    import bcrypt
+
+    password = os.environ.get("PORTERMINAL_LOCALHOST_PASSWORD", "")
+    if not password:
+        raise SystemExit("Password from stdin must not be empty")
+    security["password_hash"] = bcrypt.hashpw(
+        password.encode(), bcrypt.gensalt()
+    ).decode()
+    security["require_password"] = True
 
 config_path.write_text(
     yaml.safe_dump(data, default_flow_style=False, sort_keys=False),
     encoding="utf-8",
 )
 PY
+unset PORTERMINAL_LOCALHOST_PASSWORD
 
 if [ "$PROMPT_PASSWORD" = "1" ]; then
     exec "$UV_BIN" run python -m porterminal --no-tunnel --password "$@"
