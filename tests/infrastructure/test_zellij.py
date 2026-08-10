@@ -1,6 +1,7 @@
 """Tests for Zellij client detection: session, grid, liveness and detach."""
 
 import signal
+import socket
 from pathlib import Path
 
 from porterminal.domain import TerminalDimensions
@@ -22,6 +23,21 @@ def _add_process(
 
 
 SESSION_SOCKET = "/run/user/1000/zellij/contract_version_1/work"
+
+
+def _socket_dir(tmp_path: Path, *session_names: str) -> Path:
+    """A stand-in for Zellij's runtime directory, one real socket per session.
+
+    `refresh()` uses this directory to decide whether any Zellij session exists
+    at all, so tests must supply their own rather than reading the host's.
+    """
+    base = tmp_path / "sockets" / "contract_version_1"
+    base.mkdir(parents=True)
+    for name in session_names:
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        sock.bind(str(base / name))
+        sock.close()
+    return base.parent
 
 
 def _socket_pair(
@@ -154,7 +170,11 @@ def test_one_refresh_serves_every_query_in_the_snapshot_window(tmp_path, monkeyp
     _add_process(proc_root, 300, 1, ["bash"])
     _add_process(proc_root, 301, 300, ["zellij", "attach", "work"])
 
-    detector = NativeZellijClientDetector(proc_root=proc_root, server_pid=100)
+    detector = NativeZellijClientDetector(
+        proc_root=proc_root,
+        server_pid=100,
+        socket_dirs=[_socket_dir(tmp_path, "work")],
+    )
     scans = _count_process_scans(detector, monkeypatch)
     monkeypatch.setattr(detector, "_scan_ss_unix", lambda: [])
 
@@ -192,7 +212,11 @@ def test_refresh_skips_the_socket_scan_when_no_zellij_client_is_running(
     proc_root.mkdir()
     _add_process(proc_root, 300, 1, ["bash"])
 
-    detector = NativeZellijClientDetector(proc_root=proc_root, server_pid=100)
+    detector = NativeZellijClientDetector(
+        proc_root=proc_root,
+        server_pid=100,
+        socket_dirs=[_socket_dir(tmp_path, "work")],
+    )
     ss_scans: list[int] = []
     monkeypatch.setattr(detector, "_scan_ss_unix", lambda: ss_scans.append(1) or [])
 
@@ -203,3 +227,45 @@ def test_refresh_skips_the_socket_scan_when_no_zellij_client_is_running(
     detector._process_cache = None  # force a re-scan; the client now exists
     detector.refresh()
     assert ss_scans == [1]
+
+
+def test_refresh_skips_every_scan_when_no_zellij_session_exists(tmp_path, monkeypatch):
+    """The attach sweep runs for as long as a tab is open, so a machine with no
+    Zellij session at all must not pay for a /proc walk every tick."""
+    proc_root = tmp_path / "proc"
+    proc_root.mkdir()
+    _add_process(proc_root, 300, 1, ["bash"])
+
+    empty = tmp_path / "sockets"
+    empty.mkdir()
+    detector = NativeZellijClientDetector(
+        proc_root=proc_root, server_pid=100, socket_dirs=[empty]
+    )
+    scans = _count_process_scans(detector, monkeypatch)
+
+    detector.refresh()
+
+    assert scans == []
+    assert detector.pty_zellij_client_pid(300) is None
+
+
+def test_refresh_still_scans_when_the_socket_directory_is_unknown(tmp_path, monkeypatch):
+    """An undiscoverable runtime directory must fail OPEN.
+
+    Treating "cannot tell" as "no Zellij" would silently disable attach
+    detection; the only cost of guessing the other way is the scan itself.
+    """
+    proc_root = tmp_path / "proc"
+    proc_root.mkdir()
+    _add_process(proc_root, 300, 1, ["bash"])
+
+    detector = NativeZellijClientDetector(
+        proc_root=proc_root,
+        server_pid=100,
+        socket_dirs=[tmp_path / "does-not-exist"],
+    )
+    scans = _count_process_scans(detector, monkeypatch)
+
+    detector.refresh()
+
+    assert scans == [1]

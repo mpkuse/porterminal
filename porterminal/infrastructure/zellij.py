@@ -5,10 +5,12 @@ from __future__ import annotations
 import os
 import re
 import signal
+import stat
 import struct
 import subprocess
 import sys
 import time
+from collections.abc import Sequence
 from pathlib import Path
 
 from porterminal.domain import TerminalDimensions
@@ -22,7 +24,28 @@ if sys.platform != "win32":
 # callers ask overlapping questions about the same moment, so the two raw views
 # are collected once and shared for this long rather than per call. Pass
 # ``snapshot_ttl=0`` to disable the cache.
-SNAPSHOT_TTL_SECONDS = 0.2
+#
+# This also has to cover the gap between the per-tab liveness monitors, which
+# poll independently: too short a window and each extra attached tab misses the
+# cache and pays for its own scan, which is how idle cost came to scale with tab
+# count. Keep it at or above ZELLIJ_MONITOR_INTERVAL.
+SNAPSHOT_TTL_SECONDS = 0.5
+
+
+def _default_zellij_socket_dirs() -> list[Path]:
+    """Directories Zellij keeps its per-session sockets in, if discoverable."""
+    override = os.environ.get("ZELLIJ_SOCKET_DIR")
+    if override:
+        return [Path(override)]
+    runtime_dir = os.environ.get("XDG_RUNTIME_DIR")
+    return [Path(runtime_dir) / "zellij"] if runtime_dir else []
+
+
+def _is_socket(entry: os.DirEntry[str]) -> bool:
+    try:
+        return stat.S_ISSOCK(entry.stat(follow_symlinks=False).st_mode)
+    except OSError:
+        return False
 
 
 class NativeZellijClientDetector:
@@ -47,10 +70,16 @@ class NativeZellijClientDetector:
         proc_root: Path | str = "/proc",
         server_pid: int | None = None,
         snapshot_ttl: float = SNAPSHOT_TTL_SECONDS,
+        socket_dirs: Sequence[Path | str] | None = None,
     ) -> None:
         self._proc_root = Path(proc_root)
         self._server_pid = server_pid if server_pid is not None else os.getpid()
         self._snapshot_ttl = snapshot_ttl
+        self._socket_dirs = (
+            [Path(directory) for directory in socket_dirs]
+            if socket_dirs is not None
+            else _default_zellij_socket_dirs()
+        )
         self._process_cache: list[tuple[int, list[str]]] | None = None
         self._process_cache_at = 0.0
         self._ss_cache: list[tuple[str, str, str, set[int]]] | None = None
@@ -63,11 +92,52 @@ class NativeZellijClientDetector:
         from the cache for ``snapshot_ttl`` seconds, so a reconciliation pass
         costs one collection no matter how many sessions it inspects.
         """
+        if self._has_live_session_socket() is False:
+            # Zellij keeps one socket per live session, so an empty runtime
+            # directory means no client can exist and neither scan below could
+            # find one. The attach sweep runs for as long as any tab is open,
+            # so skipping here keeps it free for anyone not using Zellij.
+            captured_at = time.monotonic()
+            self._process_cache = []
+            self._process_cache_at = captured_at
+            self._ss_cache = []
+            self._ss_cache_at = captured_at
+            return
         processes = self._iter_processes()
         # With no Zellij client anywhere the socket view cannot change any
         # answer, so skip the (comparatively expensive) `ss` call entirely.
         if any(self._is_zellij_client(arguments) for _, arguments in processes):
             self._parse_ss_unix()
+
+    def _has_live_session_socket(self) -> bool | None:
+        """Whether any Zellij session socket exists.
+
+        Returns ``None`` when the answer cannot be established — no known socket
+        directory, or one that cannot be read. Callers must treat that as "maybe"
+        and do the full scan: a wrong negative here would silently disable attach
+        detection, while a wrong positive only costs the scan we would have done
+        anyway.
+        """
+        if not self._socket_dirs:
+            return None
+        saw_directory = False
+        for base in self._socket_dirs:
+            try:
+                if not base.is_dir():
+                    continue
+                saw_directory = True
+                # Sockets sit either directly in the directory or one level down,
+                # under a protocol-version directory.
+                for entry in os.scandir(base):
+                    if _is_socket(entry):
+                        return True
+                    if entry.is_dir():
+                        for inner in os.scandir(entry.path):
+                            if _is_socket(inner):
+                                return True
+            except OSError:
+                return None
+        return False if saw_directory else None
 
     def _is_cache_fresh(self, captured_at: float) -> bool:
         return (time.monotonic() - captured_at) < self._snapshot_ttl
