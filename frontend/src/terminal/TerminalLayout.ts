@@ -11,6 +11,13 @@ const MAX_FIXED_GRID_ZOOM = 4;
 // CSS-scaling the canvas, which keeps glyphs crisp. This caps that font so the
 // WebGL glyph atlas stays a sane size at extreme zoom.
 const MAX_ZOOM_FONT_SIZE = 160;
+// Smallest font step the calibration below will take. Cell width and height are
+// whole pixels, so finer steps mostly re-render the same grid.
+const FONT_STEP = 0.1;
+// Measured grow/shrink passes allowed while calibrating the base render. Each
+// costs a resize and a reflow, and quantised cells mean one or two steps
+// normally settle it, so this is a safety stop rather than a search budget.
+const MAX_CALIBRATION_STEPS = 4;
 
 function clearPresentationScale(tab: Tab): void {
     const element = tab.term.element;
@@ -69,16 +76,19 @@ function applyPreviewScale(tab: Tab): void {
 }
 
 /**
- * Crisp transform. The FULL visual scale (fill scale × zoom) is baked into the
- * terminal font so the renderer rasterises glyphs at the displayed resolution
- * and no CSS scale is needed — `term.element` gets only a translate for pan.
- * This is what keeps xterm's native mouse math correct in fixed-grid mode:
- * xterm ignores CSS transforms, so any residual element scale makes a click or
- * tap land on the wrong cell (e.g. the wrong Zellij tab under mouse/DeX). Only
- * extreme zoom (where the font hits MAX_ZOOM_FONT_SIZE) leaves a residual CSS
- * scale, and that path is touch-only. Panning uses a plain translate, which
- * never degrades quality. Falls back to the CSS preview if base metrics are not
- * measured yet.
+ * Crisp transform. The zoom is baked into the terminal font so the renderer
+ * rasterises glyphs at the displayed resolution and no CSS scale is needed —
+ * `term.element` gets only a translate for pan. This is what keeps xterm's
+ * native mouse math correct in fixed-grid mode: xterm divides by its own
+ * unscaled cell size, so any residual element scale makes a click or tap land
+ * on the wrong cell (e.g. the wrong Zellij tab under mouse/DeX). Panning uses a
+ * plain translate, which never degrades quality.
+ *
+ * At zoom 1 the calibrated base render is used as-is and no scale is applied at
+ * all, so a windowed follower can never be clipped by `overflow: hidden`. A
+ * residual scale survives only when zoom pushes the font past
+ * MAX_ZOOM_FONT_SIZE, which is a touch-only path. Falls back to the CSS preview
+ * if base metrics are not measured yet.
  */
 function applyCrispScale(tab: Tab): void {
     const grid = tab.fixedGrid;
@@ -90,8 +100,33 @@ function applyCrispScale(tab: Tab): void {
     }
 
     const zoom = tab.fixedGridZoom;
-    // Total visual scale (over the base render) the preview would apply.
-    const desiredScale = tab.fixedGridBaseScale * zoom;
+
+    // Re-rasterise at a font that bakes in the zoom. The base render is already
+    // calibrated to fit the container (see calibrateBaseRender), so at zoom 1
+    // this is a no-op and the render provably fits.
+    const targetFont = Math.min(
+        MAX_ZOOM_FONT_SIZE,
+        Math.max(MIN_AUTO_FONT_SIZE, tab.fixedGridBaseFontSize * zoom),
+    );
+    const renderIsCurrent =
+        tab.term.options.fontSize === targetFont
+        && tab.term.cols === grid.cols
+        && tab.term.rows === grid.rows;
+
+    // Nothing about the raster changed, so re-apply the pan and stop. Reassigning
+    // the font would rebuild the WebGL glyph atlas and reflow the whole grid —
+    // a visible flash — and even measuring would force a synchronous layout.
+    // This path is hot: the container's ResizeObserver re-fits on every keyboard
+    // show/hide, compose toggle and viewport change, and so does every tab switch.
+    if (renderIsCurrent && tab.fixedGridRenderScale > 0) {
+        clampPan(tab, tab.fixedGridContentWidth, tab.fixedGridContentHeight);
+        element.style.transformOrigin = 'top left';
+        element.style.transform =
+            `translate(${tab.fixedGridPanX}px, ${tab.fixedGridPanY}px)`
+            + ` scale(${tab.fixedGridRenderScale})`;
+        writeViewDataset(tab);
+        return;
+    }
 
     // Drop any live-preview transform first: getBoundingClientRect reports the
     // transformed box, so the screen must be measured at its natural size.
@@ -99,16 +134,10 @@ function applyCrispScale(tab: Tab): void {
     element.style.width = '';
     element.style.height = '';
 
-    // Re-rasterise at a font that bakes in the full visual scale (fill × zoom),
-    // not just the zoom, so the residual CSS scale below collapses to ~1 and the
-    // element carries only a translate. (Baking just `zoom` left a ~fill-scale
-    // CSS scale that xterm's mouse math ignored, mis-targeting cells.)
-    const targetFont = Math.min(
-        MAX_ZOOM_FONT_SIZE,
-        Math.max(MIN_AUTO_FONT_SIZE, tab.fixedGridBaseFontSize * desiredScale),
-    );
-    tab.term.options.fontSize = targetFont;
-    tab.term.resize(grid.cols, grid.rows);
+    if (!renderIsCurrent) {
+        tab.term.options.fontSize = targetFont;
+        tab.term.resize(grid.cols, grid.rows);
+    }
 
     const screenRect = screen.getBoundingClientRect();
     if (screenRect.width <= 0 || screenRect.height <= 0) {
@@ -116,11 +145,17 @@ function applyCrispScale(tab: Tab): void {
         return;
     }
 
-    // The font already made the render fontZoom× bigger than the base render;
-    // any shortfall (font clamp / cell rounding) is made up by a residual CSS
-    // scale so the on-screen size matches the preview exactly.
-    const fontZoom = targetFont / tab.fixedGridBaseFontSize;
-    const residualScale = desiredScale / fontZoom;
+    // Whole-pixel cells mean the font rarely lands on exactly `zoom`× the base
+    // render. Measure what we actually got and make up the difference in CSS so
+    // the committed view matches the pinch preview the finger just released.
+    // At zoom 1 the target IS the base render, so this collapses to 1 and the
+    // element carries only a translate.
+    const residualScale = zoom <= MIN_FIXED_GRID_ZOOM
+        ? 1
+        : Math.min(
+            (tab.fixedGridBaseScreenWidth * zoom) / screenRect.width,
+            (tab.fixedGridBaseScreenHeight * zoom) / screenRect.height,
+        );
     const contentWidth = screenRect.width * residualScale;
     const contentHeight = screenRect.height * residualScale;
     clampPan(tab, contentWidth, contentHeight);
@@ -134,12 +169,9 @@ function applyCrispScale(tab: Tab): void {
     writeViewDataset(tab);
 }
 
-/** Measure the fitted screen and derive the residual fill scale at zoom 1. */
-function measureBaseScale(tab: Tab): void {
-    const element = tab.term.element;
-    const screen = element?.querySelector('.xterm-screen') as HTMLElement | null;
-    if (!element || !screen) return;
-
+/** How much the rendered grid would have to be scaled to fill the container.
+ * Below 1 it is overflowing and `overflow: hidden` is clipping it. */
+function renderedFitScale(tab: Tab, screen: HTMLElement): number | null {
     const screenRect = screen.getBoundingClientRect();
     const availableWidth = tab.container.clientWidth;
     const availableHeight = tab.container.clientHeight;
@@ -149,20 +181,85 @@ function measureBaseScale(tab: Tab): void {
         || availableWidth <= 0
         || availableHeight <= 0
     ) {
-        return;
+        return null;
     }
-
-    // At very small font sizes xterm rounds cell pixels, so adjacent font
-    // values can jump from an overflow to leaving substantial unused space.
-    // A final uniform transform fills that rounding gap without changing the
-    // logical rows/columns reported to Zellij.
-    const scale = Math.min(
+    return Math.min(
         availableWidth / screenRect.width,
         availableHeight / screenRect.height,
     );
-    tab.fixedGridBaseScale = scale;
-    tab.fixedGridBaseScreenWidth = screenRect.width * scale;
-    tab.fixedGridBaseScreenHeight = screenRect.height * scale;
+}
+
+/**
+ * Settle on the largest font whose *rendered* grid still fits the container,
+ * and record that render as the zoom-1 baseline.
+ *
+ * The font search only consults `proposeDimensions`, which reasons about the
+ * cell size xterm currently has. Cell width and height are whole pixels, so
+ * asking for a fractionally larger font can jump the cell a whole pixel — at
+ * these small sizes 5px to 6px is a 20% jump. The previous approach recorded
+ * that slack as a CSS fill scale, but a residual scale on `term.element` breaks
+ * xterm's cell hit-testing (it divides by the unscaled cell size, so a click
+ * lands rows away from the glyph under the finger), and baking the fill scale
+ * into the font instead overshot into the next cell size and silently clipped.
+ *
+ * So the correction goes through the font only, verified against the real
+ * render: grow while the next step still fits, shrink while it does not. What
+ * quantisation leaves over becomes letterboxing, which is visible and harmless,
+ * rather than a clip, which loses content, or a CSS scale, which mis-targets
+ * the mouse.
+ */
+function calibrateBaseRender(tab: Tab, grid: TerminalGrid, font: number): void {
+    const element = tab.term.element;
+    const screen = element?.querySelector('.xterm-screen') as HTMLElement | null;
+    if (!element || !screen) return;
+
+    const applyFont = (size: number): void => {
+        tab.term.options.fontSize = size;
+        tab.term.resize(grid.cols, grid.rows);
+    };
+
+    let applied = font;
+    for (let step = 0; step < MAX_CALIBRATION_STEPS; step++) {
+        const fitScale = renderedFitScale(tab, screen);
+        if (fitScale === null) break;
+
+        if (fitScale < 1) {
+            // Overflowing: scale the font by the shortfall, but always move at
+            // least one step so a near-miss cannot spin without progress.
+            const next = Math.max(
+                MIN_AUTO_FONT_SIZE,
+                Math.min(applied - FONT_STEP, Math.floor(applied * fitScale * 10) / 10),
+            );
+            if (next >= applied) break;
+            applied = next;
+            applyFont(applied);
+            continue;
+        }
+
+        // Fits. Try to claim the leftover space with a bigger font; keep it only
+        // if the larger cells still fit, otherwise stay where we are.
+        const candidate = Math.min(
+            MAX_AUTO_FONT_SIZE,
+            Math.max(applied + FONT_STEP, Math.floor(applied * fitScale * 10) / 10),
+        );
+        if (candidate <= applied) break;
+        applyFont(candidate);
+        const grownFit = renderedFitScale(tab, screen);
+        if (grownFit !== null && grownFit >= 1) {
+            applied = candidate;
+            continue;
+        }
+        applyFont(applied);
+        break;
+    }
+
+    const screenRect = screen.getBoundingClientRect();
+    tab.fixedGridBaseFontSize = applied;
+    // The calibrated render IS the zoom-1 presentation, so there is no residual
+    // fill scale left to apply.
+    tab.fixedGridBaseScale = 1;
+    tab.fixedGridBaseScreenWidth = screenRect.width;
+    tab.fixedGridBaseScreenHeight = screenRect.height;
 }
 
 function dimensionsFit(tab: Tab, grid: TerminalGrid, fontSize: number): boolean {
@@ -225,11 +322,12 @@ export function fitTerminalToContainer(tab: Tab): void {
 
     // Leave a small rounding margin so fractional device pixels do not clip
     // the final row or column on high-DPI phones and tablets.
-    const baseFont = Math.max(MIN_AUTO_FONT_SIZE, Math.floor(best * 10) / 10 - 0.1);
-    tab.fixedGridBaseFontSize = baseFont;
+    const baseFont = Math.max(MIN_AUTO_FONT_SIZE, Math.floor(best * 10) / 10 - FONT_STEP);
     tab.term.options.fontSize = baseFont;
     tab.term.resize(grid.cols, grid.rows);
-    measureBaseScale(tab);
+    // proposeDimensions reasons about cell counts, not the rendered box. Settle
+    // the font against the real render before it becomes the zoom-1 baseline.
+    calibrateBaseRender(tab, grid, baseFont);
     tab.fixedGridFitSignature = signature;
     // Render crisply at the current (persisted) zoom.
     applyCrispScale(tab);
