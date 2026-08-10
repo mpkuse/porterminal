@@ -108,6 +108,10 @@ class PTYManagerAdapter:
     def process_id(self) -> int | None:
         return self._manager.process_id
 
+    @property
+    def readable_fd(self) -> int | None:
+        return self._manager.readable_fd
+
     def close(self) -> None:
         self._manager.close()
 

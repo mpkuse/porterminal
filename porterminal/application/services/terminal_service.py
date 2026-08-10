@@ -52,10 +52,16 @@ TERMINAL_RESPONSE_PATTERN = re.compile(rb"\x1b\[\?[\d;]*c")
 HEARTBEAT_INTERVAL = 30  # seconds
 HEARTBEAT_TIMEOUT = 300  # 5 minutes
 
-# Adaptive PTY read interval: fast when data flowing, slow when idle
+# Adaptive PTY read interval, used only by backends with no selectable
+# descriptor (pywinpty). Where the event loop can watch the PTY master directly
+# these are unused: the loop sleeps until the kernel says there is data.
 PTY_READ_INTERVAL_MIN = 0.001  # 1ms when data is flowing (high throughput)
 PTY_READ_INTERVAL_MAX = 0.003  # 3ms when idle (keeps remote typing responsive)
 PTY_READ_BURST_THRESHOLD = 5  # Consecutive reads with data before going fast
+# Longest a readiness-driven read loop sleeps with nothing to do. Output and
+# shell exit both wake it immediately; this bound only decides how quickly it
+# notices that its last viewer has gone, so it can be generous.
+PTY_IDLE_WAKE_INTERVAL = 1.0
 
 # Tiered batch intervals: faster for interactive, slower for bulk
 OUTPUT_BATCH_INTERVAL_INTERACTIVE = 0.004  # 4ms for small data (<256 bytes)
@@ -87,6 +93,68 @@ class AsyncioClock:
 
     def now(self) -> float:
         return asyncio.get_running_loop().time()
+
+
+class _PTYReadyWaiter:
+    """Wait for a PTY descriptor to have data, instead of polling for it.
+
+    The event loop already watches descriptors for readability, so a read loop
+    can sleep until the kernel wakes it rather than calling ``select`` every
+    millisecond. Polling one idle session cost ~20% of a core; this costs
+    nothing until output actually arrives, and delivers it a poll interval
+    sooner.
+
+    The reader is removed the moment it fires and re-armed only when the caller
+    is ready for more. Selectors are level-triggered, so leaving it armed while
+    unread data sits in the PTY would spin the event loop at full speed for as
+    long as the loop was busy broadcasting the previous chunk.
+    """
+
+    def __init__(self, fd: int) -> None:
+        self._fd = fd
+        self._loop = asyncio.get_running_loop()
+        self._event = asyncio.Event()
+        self._armed = False
+
+    def _on_readable(self) -> None:
+        self._disarm()
+        self._event.set()
+
+    def _disarm(self) -> None:
+        if self._armed:
+            self._loop.remove_reader(self._fd)
+            self._armed = False
+
+    async def wait(self, timeout: float) -> None:
+        """Sleep until the PTY has data or ``timeout`` seconds pass."""
+        if self._event.is_set():
+            self._event.clear()
+            return
+        self._event.clear()
+        if not self._armed:
+            self._loop.add_reader(self._fd, self._on_readable)
+            self._armed = True
+        try:
+            await asyncio.wait_for(self._event.wait(), timeout)
+        except TimeoutError:
+            pass
+        finally:
+            self._event.clear()
+
+    def close(self) -> None:
+        self._disarm()
+
+
+def _make_ready_waiter(session: Session[PTYPort]) -> _PTYReadyWaiter | None:
+    """Readiness waiter for this PTY, or None if it has to be polled."""
+    fd = getattr(session.pty_handle, "readable_fd", None)
+    if not isinstance(fd, int) or fd < 0:
+        return None
+    try:
+        return _PTYReadyWaiter(fd)
+    except NotImplementedError:
+        # Proactor event loops cannot watch arbitrary descriptors.
+        return None
 
 
 class TerminalService:
@@ -422,6 +490,9 @@ class TerminalService:
         batch_size = 0
         last_flush_time = asyncio.get_running_loop().time()
         consecutive_data_reads = 0  # Track consecutive reads with data for adaptive sleep
+        # Prefer waiting on the PTY over polling it. Falls back to the adaptive
+        # sleep below on backends with no selectable descriptor.
+        ready = _make_ready_waiter(session)
 
         async def flush_batch() -> None:
             """Flush batched data with lock protection."""
@@ -448,61 +519,86 @@ class TerminalService:
                 and len(self._session_connections[session_id]) > 0
             )
 
-        while has_connections() and session.pty_handle.is_alive():
-            try:
-                data = session.pty_handle.read(4096)
-                if data:
-                    session.touch(datetime.now(UTC))
-                    # Track consecutive reads with data for adaptive sleep
-                    consecutive_data_reads = min(
-                        consecutive_data_reads + 1, PTY_READ_BURST_THRESHOLD
-                    )
+        try:
+            while has_connections() and session.pty_handle.is_alive():
+                try:
+                    data = session.pty_handle.read(4096)
+                    if data:
+                        session.touch(datetime.now(UTC))
+                        # Track consecutive reads with data for adaptive sleep
+                        consecutive_data_reads = min(
+                            consecutive_data_reads + 1, PTY_READ_BURST_THRESHOLD
+                        )
 
-                    # Small data (interactive): flush immediately for responsiveness
-                    if len(data) < INTERACTIVE_THRESHOLD and not batch_buffer:
-                        # Acquire lock, add to buffer, snapshot connections
-                        async with lock:
-                            session.add_output(data)
-                            connections = list(self._session_connections.get(session_id, set()))
-                        # Broadcast outside lock
-                        await self._send_to_connections(connections, data)
+                        # Small data (interactive): flush immediately for responsiveness
+                        if len(data) < INTERACTIVE_THRESHOLD and not batch_buffer:
+                            # Acquire lock, add to buffer, snapshot connections
+                            async with lock:
+                                session.add_output(data)
+                                connections = list(
+                                    self._session_connections.get(session_id, set())
+                                )
+                            # Broadcast outside lock
+                            await self._send_to_connections(connections, data)
+                        else:
+                            # Batch larger data
+                            batch_buffer.append(data)
+                            batch_size += len(data)
+
+                            # Flush if batch is large enough
+                            if batch_size >= OUTPUT_BATCH_MAX_SIZE:
+                                await flush_batch()
                     else:
-                        # Batch larger data
-                        batch_buffer.append(data)
-                        batch_size += len(data)
+                        # No data - reset burst counter
+                        consecutive_data_reads = 0
 
-                        # Flush if batch is large enough
-                        if batch_size >= OUTPUT_BATCH_MAX_SIZE:
-                            await flush_batch()
+                except Exception as e:
+                    logger.error("PTY read error session_id=%s: %s", session.id, e)
+                    await flush_batch()  # Flush any pending data
+                    await self._broadcast_output(
+                        session_id, f"\r\n[PTY error: {e}]\r\n".encode()
+                    )
+                    break
+
+                # Tiered batch interval: faster for small batches, slower for large
+                batch_interval = (
+                    OUTPUT_BATCH_INTERVAL_INTERACTIVE
+                    if batch_size < OUTPUT_BATCH_SIZE_THRESHOLD
+                    else OUTPUT_BATCH_INTERVAL_BULK
+                )
+
+                # Check if we should flush based on time
+                current_time = asyncio.get_running_loop().time()
+                if batch_buffer and (current_time - last_flush_time) >= batch_interval:
+                    await flush_batch()
+
+                if ready is None:
+                    # No selectable descriptor (pywinpty): poll adaptively, fast
+                    # while data is flowing and slower when idle.
+                    await asyncio.sleep(
+                        PTY_READ_INTERVAL_MIN
+                        if consecutive_data_reads >= PTY_READ_BURST_THRESHOLD
+                        else PTY_READ_INTERVAL_MAX
+                    )
+                    continue
+
+                # Sleep until the PTY actually has something to give. A pending
+                # batch still has to be flushed on schedule, so cap the wait at
+                # its remaining interval; otherwise only the idle bound applies,
+                # and that just decides how soon a departed viewer is noticed.
+                if batch_buffer:
+                    timeout = max(
+                        0.0,
+                        batch_interval
+                        - (asyncio.get_running_loop().time() - last_flush_time),
+                    )
                 else:
-                    # No data - reset burst counter
-                    consecutive_data_reads = 0
-
-            except Exception as e:
-                logger.error("PTY read error session_id=%s: %s", session.id, e)
-                await flush_batch()  # Flush any pending data
-                await self._broadcast_output(session_id, f"\r\n[PTY error: {e}]\r\n".encode())
-                break
-
-            # Tiered batch interval: faster for small batches, slower for large
-            batch_interval = (
-                OUTPUT_BATCH_INTERVAL_INTERACTIVE
-                if batch_size < OUTPUT_BATCH_SIZE_THRESHOLD
-                else OUTPUT_BATCH_INTERVAL_BULK
-            )
-
-            # Check if we should flush based on time
-            current_time = asyncio.get_running_loop().time()
-            if batch_buffer and (current_time - last_flush_time) >= batch_interval:
-                await flush_batch()
-
-            # Adaptive sleep: fast when data flowing, slow when idle
-            sleep_time = (
-                PTY_READ_INTERVAL_MIN
-                if consecutive_data_reads >= PTY_READ_BURST_THRESHOLD
-                else PTY_READ_INTERVAL_MAX
-            )
-            await asyncio.sleep(sleep_time)
+                    timeout = PTY_IDLE_WAKE_INTERVAL
+                await ready.wait(timeout)
+        finally:
+            # Cancellation must not leave a reader registered on a closed fd.
+            if ready is not None:
+                ready.close()
 
         # Flush any remaining data
         await flush_batch()
