@@ -36,10 +36,23 @@ function clampPan(tab: Tab, contentWidth: number, contentHeight: number): void {
     tab.fixedGridPanY = Math.max(minPanY, Math.min(0, tab.fixedGridPanY));
 }
 
+// Zoom last announced per tab, so the notification below can stay quiet unless
+// the zoom really moved. Kept outside Tab because nothing else needs it.
+const announcedZoom = new WeakMap<Tab, number>();
+
 function writeViewDataset(tab: Tab): void {
     tab.container.dataset.fixedGridZoom = tab.fixedGridZoom.toFixed(3);
     tab.container.dataset.fixedGridPanX = tab.fixedGridPanX.toFixed(1);
     tab.container.dataset.fixedGridPanY = tab.fixedGridPanY.toFixed(1);
+
+    // Let the top bar's zoom readout follow pinch, Ctrl+wheel and double-tap,
+    // not just the A+/A- buttons. Panning leaves the zoom alone, so a drag
+    // does not fire this every frame.
+    if (announcedZoom.get(tab) === tab.fixedGridZoom) return;
+    announcedZoom.set(tab, tab.fixedGridZoom);
+    if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('ptn:fixedviewchange'));
+    }
 }
 
 /** Cache the last applied CSS scale and content size so panning can reuse them
@@ -462,6 +475,43 @@ export function getFixedGridZoomContext(tab: Tab): {
         cursorFracX: Math.min(1, Math.max(0, (cursorX + 0.5) / grid.cols)),
         cursorFracY: Math.min(1, Math.max(0, (cursorY + 0.5) / grid.rows)),
     };
+}
+
+/**
+ * Step a fixed grid's zoom by a multiplier and re-render it crisply.
+ *
+ * This is what the A+/A- buttons do on a Zellij-locked tab. Such a tab may not
+ * change its logical grid — the grid is shared, so resizing it would resize
+ * everyone else's terminal — which is why changing `fontSize` there is a no-op
+ * that gets recalculated away by the next fit. Zooming the presentation is the
+ * equivalent operation, and the same one pinch and Ctrl+wheel already perform.
+ *
+ * Anchored on the text cursor, like the pinch, so what is being typed stays put
+ * instead of sliding off screen. Zoom 1 is the fitted view, so A- bottoms out
+ * at exactly the whole grid rather than shrinking into unused space.
+ *
+ * Returns the zoom actually applied.
+ */
+export function stepFixedTerminalZoom(tab: Tab, factor: number): number {
+    if (!tab.fixedGrid) return tab.fixedGridZoom;
+
+    const previous = tab.fixedGridZoom;
+    const next = Math.max(
+        MIN_FIXED_GRID_ZOOM,
+        Math.min(MAX_FIXED_GRID_ZOOM, previous * factor),
+    );
+    if (next === previous) return previous;
+
+    const context = getFixedGridZoomContext(tab);
+    if (context) {
+        tab.fixedGridPanX =
+            context.panX + context.cursorFracX * context.baseWidth * (previous - next);
+        tab.fixedGridPanY =
+            context.panY + context.cursorFracY * context.baseHeight * (previous - next);
+    }
+    tab.fixedGridZoom = next;
+    applyCrispScale(tab);
+    return next;
 }
 
 /** Restore a fixed-grid terminal to its full fitted browser view. */
