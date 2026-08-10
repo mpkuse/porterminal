@@ -31,13 +31,14 @@ import { createSelectionHandler } from '@/gestures/SelectionHandler';
 import { createGestureRecognizer } from '@/gestures/GestureRecognizer';
 
 // Clipboard
-import { createClipboardManager } from '@/clipboard/ClipboardManager';
+import { createClipboardManager, encodePaste } from '@/clipboard/ClipboardManager';
 
 // Terminal
 import { createResizeManager } from '@/terminal/ResizeManager';
 
 // UI
 import { createSelectionBar } from '@/ui/SelectionBar';
+import { createSelectionHint } from '@/ui/SelectionHint';
 import { createComposeInput } from '@/ui/ComposeInput';
 import { createDisconnectOverlay } from '@/ui/DisconnectOverlay';
 import { createAuthOverlay } from '@/ui/AuthOverlay';
@@ -452,6 +453,26 @@ async function init(): Promise<void> {
         }
     };
 
+    /**
+     * Send the clipboard to the active terminal as a paste.
+     *
+     * The single route for every paste button. Both of them used to build the
+     * payload themselves and only one wrapped it in bracketed-paste markers, so
+     * the toolbar button — the only way to paste on a phone — turned every
+     * newline into Enter. Returns whether anything was sent.
+     */
+    const pasteClipboardIntoTerminal = async (): Promise<boolean> => {
+        const tab = tabService.activeTab;
+        if (!tab) return false;
+        const text = await clipboardManager.paste();
+        if (!text) return false;
+        connectionService.sendInput(
+            tab,
+            encodePaste(text, tab.term.modes.bracketedPasteMode),
+        );
+        return true;
+    };
+
     // Create input handler
     const inputHandler = createInputHandler(
         keyMapper,
@@ -471,15 +492,7 @@ async function init(): Promise<void> {
             if (tab) tab.term.clearSelection();
         },
         paste: async () => {
-            const tab = tabService.activeTab;
-            if (!tab) return;
-            const text = await clipboardManager.paste();
-            if (!text) return;
-            // Respect bracketed-paste mode so apps treat it as pasted, not typed.
-            const data = tab.term.modes.bracketedPasteMode
-                ? `\x1b[200~${text}\x1b[201~`
-                : text;
-            connectionService.sendInput(tab, data);
+            await pasteClipboardIntoTerminal();
             focusTerminalIfNotComposing();
         },
         clear: () => {
@@ -716,13 +729,8 @@ async function init(): Promise<void> {
 
     // Setup paste button
     setupPasteButton(async () => {
-        const text = await clipboardManager.paste();
-        if (text) {
-            const tab = tabService.activeTab;
-            if (tab) {
-                connectionService.sendInput(tab, text);
-                if (navigator.vibrate) navigator.vibrate(30);
-            }
+        if (await pasteClipboardIntoTerminal()) {
+            if (navigator.vibrate) navigator.vibrate(30);
         }
         tabService.focusTerminal();
     });
@@ -767,6 +775,9 @@ async function init(): Promise<void> {
     const terminalContainer = document.getElementById('terminal-container');
     if (terminalContainer) {
         gestureRecognizer.attach(terminalContainer);
+        // Explain, once, why a drag selects nothing while Zellij owns the mouse.
+        createSelectionHint(() => tabService.activeTab?.term ?? null)
+            .attach(terminalContainer);
 
         // Use ResizeObserver to detect container size changes and refit terminal
         // This handles: compose toggle, visual viewport changes, window resize, etc.

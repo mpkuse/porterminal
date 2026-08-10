@@ -68,5 +68,10 @@ echo
 node dex.e2e.mjs; dex_rc=$?
 echo
 node fixed-grid-fit.e2e.mjs; fit_rc=$?
+echo
+node paste.e2e.mjs; paste_rc=$?
+echo
+node selection-hint.e2e.mjs; hint_rc=$?
 set -e
-[ "$touch_rc" -eq 0 ] && [ "$dex_rc" -eq 0 ] && [ "$fit_rc" -eq 0 ]
+[ "$touch_rc" -eq 0 ] && [ "$dex_rc" -eq 0 ] && [ "$fit_rc" -eq 0 ] \
+    && [ "$paste_rc" -eq 0 ] && [ "$hint_rc" -eq 0 ]

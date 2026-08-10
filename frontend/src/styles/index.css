@@ -2483,3 +2483,23 @@ html, body {
         transition-duration: 0.01ms !important;
     }
 }
+
+/* Hint shown when a drag is swallowed by an app that owns the mouse. */
+.selection-hint-toast {
+    position: fixed;
+    bottom: 72px;
+    left: 50%;
+    transform: translateX(-50%);
+    max-width: min(92vw, 420px);
+    padding: 8px 16px;
+    background: #1a1a1a;
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius-md);
+    color: var(--text-high);
+    font-size: 12px;
+    text-align: center;
+    box-shadow: var(--shadow-elevated);
+    z-index: 10001;
+    animation: toastAppear 0.2s ease-out;
+    pointer-events: none;
+}

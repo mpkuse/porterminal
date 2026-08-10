@@ -213,3 +213,28 @@ export function setDisabledButtons(labels: string[]): void {
         // Ignore errors
     }
 }
+
+const SELECTION_HINT_KEY = 'ptn_selection_hint_seen';
+
+/**
+ * Whether the "hold Shift to select" hint has already been shown.
+ *
+ * Shown once per browser: it explains a permanent property of full-screen
+ * terminal apps, so repeating it would just be noise.
+ */
+export function hasSeenSelectionHint(): boolean {
+    try {
+        return localStorage.getItem(SELECTION_HINT_KEY) === 'true';
+    } catch {
+        // Private mode or blocked storage: better to re-show than to crash.
+        return false;
+    }
+}
+
+export function markSelectionHintSeen(): void {
+    try {
+        localStorage.setItem(SELECTION_HINT_KEY, 'true');
+    } catch {
+        // Ignore errors
+    }
+}

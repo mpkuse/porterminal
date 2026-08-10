@@ -18,6 +18,28 @@ export interface ClipboardManager {
 const DEDUPLICATION_WINDOW_MS = 300;
 
 /**
+ * Encode clipboard text for the terminal.
+ *
+ * Two rules, both of which a terminal applies to a native Ctrl+V and neither of
+ * which is optional:
+ *
+ * Newlines become CR. A terminal never receives a bare LF from the Enter key,
+ * so passing one through is not what the application is waiting for.
+ *
+ * When the application has turned on bracketed paste, the text is wrapped in
+ * ESC[200~ ... ESC[201~ so it is inserted verbatim. Without the markers every
+ * newline reads as Enter, which is why pasting a multi-line prompt into a CLI
+ * such as Claude Code or codex submits the first line instead of inserting the
+ * block. Anything that sends pasted text must go through here — the bug this
+ * replaces existed because one of two paste buttons had its own copy of the
+ * logic and omitted the markers.
+ */
+export function encodePaste(text: string, bracketedPasteMode: boolean): string {
+    const normalised = text.replace(/\r\n/g, '\r').replace(/\n/g, '\r');
+    return bracketedPasteMode ? `\x1b[200~${normalised}\x1b[201~` : normalised;
+}
+
+/**
  * Fallback copy using execCommand (works on iOS when Clipboard API fails)
  */
 function fallbackCopy(text: string): boolean {
