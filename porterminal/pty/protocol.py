@@ -26,6 +26,15 @@ class PTYBackend(Protocol):
         """PTY shell process ID when available."""
         ...
 
+    @property
+    def readable_fd(self) -> int | None:
+        """Descriptor that becomes readable when output is waiting, if any.
+
+        Backends that cannot expose one (pywinpty) return ``None`` and are
+        polled instead.
+        """
+        ...
+
     def spawn(
         self,
         cmd: list[str],

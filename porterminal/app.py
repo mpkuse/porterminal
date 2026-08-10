@@ -13,6 +13,7 @@ from fastapi import FastAPI, Query, Request, Response, WebSocket, WebSocketDisco
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.base import RequestResponseEndpoint
+from starlette.middleware.gzip import GZipMiddleware
 
 from . import __version__
 from .composition import create_container
@@ -173,6 +174,12 @@ def create_app() -> FastAPI:
         version=__version__,
         lifespan=lifespan,
     )
+
+    # The app bundle is ~540 KB of JavaScript and compresses to ~144 KB. Static
+    # assets are served with no-cache below, so a phone re-downloads it on every
+    # load; over a tunnel that difference is the bulk of the startup wait.
+    # WebSocket traffic is untouched — this middleware only sees HTTP responses.
+    app.add_middleware(GZipMiddleware, minimum_size=1024)
 
     @app.middleware("http")
     async def no_cache_static_assets(

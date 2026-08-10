@@ -25,6 +25,8 @@ What this does in this fork:
 - uses `.ptn/run-on-localhost.yaml` for local config (default bind `127.0.0.1`)
 - optional `-p/--password` to require a one-time password, `--host`/`--port` to override the
   bind address, and `--snippets PATH` for Quick Commands
+- supports `PORTERMINAL_CONFIG_PATH` for managed installations and
+  `--password-stdin` for non-interactive password setup by service managers
 
 To install a `porterminal` command in a directory on `PATH`, create a symlink with the
 local installer:

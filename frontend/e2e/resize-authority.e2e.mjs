@@ -54,6 +54,38 @@ async function connect(viewport, label, mobile) {
 }
 
 const grid = (c) => c.page.evaluate(() => window.__ptn.getGrid());
+
+// How far the rendered grid spills out of the tab container it must fit inside.
+// A locked follower re-rasterises at a larger font and then CSS-scales; xterm
+// rounds cell pixels, so the result can end up wider/taller than the container,
+// which `#terminal-container { overflow: hidden }` then clips away silently.
+const renderedOverflow = (c) => c.page.evaluate(() => {
+    const container = [...document.querySelectorAll('.terminal-instance')]
+        .find((element) => element.style.display !== 'none');
+    const screen = container?.querySelector('.xterm-screen');
+    if (!container || !screen) return null;
+    const box = container.getBoundingClientRect();
+    const rendered = screen.getBoundingClientRect();
+    return {
+        x: rendered.width - box.width,
+        y: rendered.height - box.height,
+        rendered: [Math.round(rendered.width), Math.round(rendered.height)],
+        container: [Math.round(box.width), Math.round(box.height)],
+    };
+});
+
+// Sub-pixel slack: device pixel ratios and cell rounding leave fractional
+// remainders that are not visible clipping.
+const FIT_TOLERANCE_PX = 1;
+function checkFits(label, overflow) {
+    check(`${label} renders inside its container at zoom 1`,
+        Boolean(overflow) && overflow.x <= FIT_TOLERANCE_PX && overflow.y <= FIT_TOLERANCE_PX,
+        overflow
+            ? `rendered=${overflow.rendered.join('x')} container=${overflow.container.join('x')}`
+              + ` overflow=${overflow.x.toFixed(1)}x${overflow.y.toFixed(1)}`
+            : 'no visible terminal');
+}
+
 async function ownTab(c) { await c.page.evaluate(() => document.querySelector('#tab-bar .tab-add')?.click()); await c.page.waitForTimeout(1200); }
 async function attach(c) {
     await c.page.evaluate((s) => window.__ptn.sendInput(`zellij attach ${s}\r`), SESSION);
@@ -79,6 +111,7 @@ check('laptop grid unchanged after tablet joins',
 check('tablet locks to the laptop grid (scales locally)',
     tabletGrid.fixedGrid && tabletGrid.fixedGrid.cols === laptopGrid.cols && tabletGrid.fixedGrid.rows === laptopGrid.rows,
     `lock=${JSON.stringify(tabletGrid.fixedGrid)}`);
+checkFits('tablet', await renderedOverflow(tablet));
 
 // ---- attach phone (own tab) ------------------------------------------------
 const phone = await connect({ width: 390, height: 844 }, 'phone', true);
@@ -92,12 +125,26 @@ check('laptop grid STILL unchanged after phone joins (not shrunk)',
 check('phone locks to the laptop grid (scales locally)',
     phoneGrid.fixedGrid && phoneGrid.fixedGrid.cols === laptopGrid.cols && phoneGrid.fixedGrid.rows === laptopGrid.rows,
     `lock=${JSON.stringify(phoneGrid.fixedGrid)}`);
+checkFits('phone', await renderedOverflow(phone));
 
 // ---- backend ground truth: every zellij client sits at the laptop grid -----
 const clients = e2eClients();
 check('all zellij clients pinned to the laptop grid (no shrink)',
     clients.length >= 3 && clients.every((c) => c.cols === laptopGrid.cols && c.rows === laptopGrid.rows),
     JSON.stringify(clients));
+
+// ---- windowed desktop Chrome: the reported clipping case -------------------
+// Same machine, same browser as the driver — just not maximised. It is smaller
+// than the authority, so it locks and takes the fixed-grid rasterise path that
+// fullscreen bypasses entirely. Non-mobile at DPR 1, unlike tablet/phone.
+const windowed = await connect({ width: 1180, height: 680 }, 'windowed', false);
+await ownTab(windowed);
+await attach(windowed);
+const windowedGrid = await grid(windowed);
+check('windowed desktop locks to the laptop grid',
+    windowedGrid.fixedGrid && windowedGrid.fixedGrid.cols === laptopGrid.cols && windowedGrid.fixedGrid.rows === laptopGrid.rows,
+    `lock=${JSON.stringify(windowedGrid.fixedGrid)}`);
+checkFits('windowed desktop', await renderedOverflow(windowed));
 
 // ---- zellij tab-nav buttons on the phone (zoom-independent switching) -------
 const navVisible = await phone.page.evaluate(() => {

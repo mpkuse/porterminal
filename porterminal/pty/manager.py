@@ -172,6 +172,13 @@ class SecurePTYManager:
         """Return the PTY shell process ID when the backend exposes it."""
         return self._backend.process_id
 
+    @property
+    def readable_fd(self) -> int | None:
+        """Descriptor to wait on for output, when the backend exposes one."""
+        if self._closed:
+            return None
+        return getattr(self._backend, "readable_fd", None)
+
     def close(self) -> None:
         """Close the PTY and clean up resources."""
         if self._closed:

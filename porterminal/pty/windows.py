@@ -44,6 +44,11 @@ class WindowsPTYBackend:
         pid = getattr(self._pty, "pid", None)
         return pid if isinstance(pid, int) else None
 
+    @property
+    def readable_fd(self) -> int | None:
+        """ConPTY exposes no selectable descriptor, so this backend is polled."""
+        return None
+
     def spawn(
         self,
         cmd: list[str],

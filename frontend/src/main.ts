@@ -76,6 +76,7 @@ import {
     resetFixedTerminalView,
     setFixedTerminalGrid,
     setFixedTerminalView,
+    stepFixedTerminalZoom,
 } from '@/terminal/TerminalLayout';
 
 applyTheme(getLightMode());
@@ -136,22 +137,29 @@ function applyTerminalTheme(tab: Tab): void {
     tab.term.refresh(0, tab.term.rows - 1);
 }
 
+// One A+/A- press on a Zellij-locked tab. Multiplicative so each press feels
+// the same at any zoom; 1 to the 4x cap takes about eight presses.
+const FIXED_GRID_ZOOM_STEP = 1.2;
+
 function setupFontSizeControls(tabService: TabService): void {
     const downBtn = document.getElementById('btn-font-down') as HTMLButtonElement | null;
     const upBtn = document.getElementById('btn-font-up') as HTMLButtonElement | null;
     const label = document.getElementById('font-size-label');
     if (!downBtn || !upBtn) return;
 
-    const updateLabel = (size: number): void => {
-        if (label) {
-            label.textContent = String(size);
-        }
+    /** Show the font size normally, or the zoom when a locked grid is what the
+     * buttons are actually driving. */
+    const refreshLabel = (): void => {
+        if (!label) return;
+        const active = tabService.activeTab;
+        label.textContent = active?.fixedGrid
+            ? `${Math.round(active.fixedGridZoom * 100)}%`
+            : String(getTerminalFontSize());
     };
 
     const applySize = (nextSize: number): void => {
         const size = clampTerminalFontSize(nextSize);
         setTerminalFontSize(size);
-        updateLabel(size);
 
         for (const tab of tabService.tabs) {
             if (tab.fixedGrid) {
@@ -164,12 +172,33 @@ function setupFontSizeControls(tabService: TabService): void {
             }
         }
 
+        refreshLabel();
         tabService.focusTerminal();
     };
 
-    updateLabel(getTerminalFontSize());
-    downBtn.addEventListener('click', () => applySize(getTerminalFontSize() - 1));
-    upBtn.addEventListener('click', () => applySize(getTerminalFontSize() + 1));
+    const step = (direction: number): void => {
+        const active = tabService.activeTab;
+        // A Zellij-locked tab shares its logical grid with every other client,
+        // so it must not be resized to change text size. Setting fontSize there
+        // does nothing — the next fit recalculates it from the grid — which is
+        // why these buttons appeared dead on a locked tab. Zoom its presentation
+        // instead, the same thing pinch and Ctrl+wheel do.
+        if (active?.fixedGrid) {
+            stepFixedTerminalZoom(active, direction > 0 ? FIXED_GRID_ZOOM_STEP : 1 / FIXED_GRID_ZOOM_STEP);
+            refreshLabel();
+            tabService.focusTerminal();
+            return;
+        }
+        applySize(getTerminalFontSize() + direction);
+    };
+
+    refreshLabel();
+    downBtn.addEventListener('click', () => step(-1));
+    upBtn.addEventListener('click', () => step(1));
+    // A tab becoming locked or unlocked, and switching tabs, both change which
+    // quantity these buttons drive; a pinch or Ctrl+wheel changes its value.
+    window.addEventListener('ptn:fixedgridchange', refreshLabel);
+    window.addEventListener('ptn:fixedviewchange', refreshLabel);
 }
 
 // Configuration (heartbeat matches backend HEARTBEAT_INTERVAL = 30s)

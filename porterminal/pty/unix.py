@@ -43,6 +43,11 @@ class UnixPTYBackend:
         """Return the forked shell process ID."""
         return self._pid
 
+    @property
+    def readable_fd(self) -> int | None:
+        """The PTY master, which the event loop can watch for readability."""
+        return self._master_fd
+
     def spawn(
         self,
         cmd: list[str],

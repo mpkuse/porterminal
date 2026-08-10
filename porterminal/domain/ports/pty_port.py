@@ -55,6 +55,17 @@ class PTYPort(ABC):
         """Return the PTY shell process ID when available."""
         ...
 
+    @property
+    def readable_fd(self) -> int | None:
+        """File descriptor that becomes readable when output is waiting.
+
+        Optional capability. When present, the caller can wait on the descriptor
+        instead of polling :meth:`read`. Implementations that cannot expose one
+        (pywinpty on Windows, test fakes) return ``None`` and are polled as
+        before.
+        """
+        return None
+
     @abstractmethod
     def close(self) -> None:
         """Close PTY and cleanup resources."""

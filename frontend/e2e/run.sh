@@ -66,5 +66,7 @@ set +e
 node gestures.e2e.mjs; touch_rc=$?
 echo
 node dex.e2e.mjs; dex_rc=$?
+echo
+node fixed-grid-fit.e2e.mjs; fit_rc=$?
 set -e
-[ "$touch_rc" -eq 0 ] && [ "$dex_rc" -eq 0 ]
+[ "$touch_rc" -eq 0 ] && [ "$dex_rc" -eq 0 ] && [ "$fit_rc" -eq 0 ]
