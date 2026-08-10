@@ -1696,6 +1696,11 @@ html, body {
         right: 0;
         height: 10px;
         z-index: 29;
+        /* Must not swallow clicks. When the bar is hidden the terminal starts at
+         * y=0, so this strip sits directly over its first row — which is where
+         * Zellij draws its tab bar. Catching the pointer here made those tabs
+         * unclickable. Reveal is driven by pointer position instead (main.ts). */
+        pointer-events: none;
     }
 
     #top-bar {

@@ -72,6 +72,8 @@ echo
 node paste.e2e.mjs; paste_rc=$?
 echo
 node selection-hint.e2e.mjs; hint_rc=$?
+echo
+node toprow-clickable.e2e.mjs; toprow_rc=$?
 set -e
 [ "$touch_rc" -eq 0 ] && [ "$dex_rc" -eq 0 ] && [ "$fit_rc" -eq 0 ] \
-    && [ "$paste_rc" -eq 0 ] && [ "$hint_rc" -eq 0 ]
+    && [ "$paste_rc" -eq 0 ] && [ "$hint_rc" -eq 0 ] && [ "$toprow_rc" -eq 0 ]

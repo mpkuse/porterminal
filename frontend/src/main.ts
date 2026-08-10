@@ -1193,6 +1193,9 @@ function setupSnippetsButton(openSnippets: () => void): void {
     setupTapButton('btn-snippets', openSnippets);
 }
 
+/** How long the pointer must rest at the top edge before the toolbar slides in. */
+const TOOLBAR_REVEAL_DWELL_MS = 260;
+
 function setupDesktopToolbarAutohide(): void {
     const app = document.getElementById('app');
     const hoverZone = document.getElementById('top-hover-zone');
@@ -1212,10 +1215,17 @@ function setupDesktopToolbarAutohide(): void {
         app.classList.toggle('desktop-toolbar-revealed', revealed);
     };
 
+    // The hover strip cannot receive pointer events — it lies over the
+    // terminal's first row, and Zellij's tab bar has to stay clickable there —
+    // so reveal is decided by where the pointer is, not by what it is over.
+    const hoverZoneHeight = (): number => hoverZone.getBoundingClientRect().height || 10;
+    let pointerY = Number.POSITIVE_INFINITY;
+    const pointerInRevealZone = (): boolean => pointerY <= hoverZoneHeight();
+
     const scheduleHide = (): void => {
         if (revealTimer) clearTimeout(revealTimer);
         revealTimer = setTimeout(() => {
-            if (!topBar.matches(':hover') && !hoverZone.matches(':hover')) {
+            if (!topBar.matches(':hover') && !pointerInRevealZone()) {
                 setRevealed(false);
             }
         }, 900);
@@ -1248,8 +1258,38 @@ function setupDesktopToolbarAutohide(): void {
         }
     });
 
-    hoverZone.addEventListener('mouseenter', () => setRevealed(true));
-    hoverZone.addEventListener('mouseleave', scheduleHide);
+    // Reveal on a deliberate pause at the top edge, not on merely passing
+    // through. The bar covers the terminal's first row once shown, and that row
+    // is Zellij's tab bar — revealing instantly meant the bar slid over the tab
+    // between the pointer arriving and the click landing, so the tab could
+    // never be clicked. A short dwell separates "I want the toolbar" from "I am
+    // clicking something up here".
+    let dwellTimer: ReturnType<typeof setTimeout> | null = null;
+    const cancelDwell = (): void => {
+        if (dwellTimer) clearTimeout(dwellTimer);
+        dwellTimer = null;
+    };
+
+    document.addEventListener('mousemove', (event: MouseEvent) => {
+        const wasInZone = pointerInRevealZone();
+        pointerY = event.clientY;
+        const isInZone = pointerInRevealZone();
+        if (isInZone && !wasInZone) {
+            cancelDwell();
+            dwellTimer = setTimeout(() => {
+                dwellTimer = null;
+                if (pointerInRevealZone()) setRevealed(true);
+            }, TOOLBAR_REVEAL_DWELL_MS);
+        } else if (!isInZone && wasInZone) {
+            cancelDwell();
+            scheduleHide();
+        }
+    }, { passive: true });
+
+    // A click at the top edge is aimed at the terminal, not at the toolbar.
+    document.addEventListener('mousedown', () => {
+        if (pointerInRevealZone()) cancelDwell();
+    }, { passive: true, capture: true });
     topBar.addEventListener('mouseenter', () => setRevealed(true));
     topBar.addEventListener('mouseleave', scheduleHide);
 
