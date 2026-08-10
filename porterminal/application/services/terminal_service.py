@@ -122,10 +122,21 @@ class _PTYReadyWaiter:
         self._loop = asyncio.get_running_loop()
         self._event = asyncio.Event()
         self._armed = False
+        # Find out here, not on the first wait(), whether this loop can watch the
+        # descriptor at all: a Proactor loop raises NotImplementedError, which the
+        # caller turns into "poll this PTY instead". Raised from wait() the same
+        # error would surface inside the read loop and kill the session.
+        self._arm()
+        self._disarm()
 
     def _on_readable(self) -> None:
         self._disarm()
         self._event.set()
+
+    def _arm(self) -> None:
+        if not self._armed:
+            self._loop.add_reader(self._fd, self._on_readable)
+            self._armed = True
 
     def _disarm(self) -> None:
         if self._armed:
@@ -138,9 +149,7 @@ class _PTYReadyWaiter:
             self._event.clear()
             return
         self._event.clear()
-        if not self._armed:
-            self._loop.add_reader(self._fd, self._on_readable)
-            self._armed = True
+        self._arm()
         try:
             await asyncio.wait_for(self._event.wait(), timeout)
         except TimeoutError:
