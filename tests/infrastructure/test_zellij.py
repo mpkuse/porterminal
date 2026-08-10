@@ -30,13 +30,26 @@ def _socket_dir(tmp_path: Path, *session_names: str) -> Path:
 
     `refresh()` uses this directory to decide whether any Zellij session exists
     at all, so tests must supply their own rather than reading the host's.
+
+    Where a Unix socket cannot be created — Windows has no `AF_UNIX`, and macOS
+    caps the path at ~104 characters, which a pytest tmp_path can exceed — point
+    at a directory that does not exist. The detector then reports "cannot tell"
+    and performs the full scan, which is the behaviour these tests assert on
+    anyway, so they stay meaningful on every platform.
     """
+    if not hasattr(socket, "AF_UNIX"):
+        return tmp_path / "undiscoverable"
+
     base = tmp_path / "sockets" / "contract_version_1"
     base.mkdir(parents=True)
     for name in session_names:
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        sock.bind(str(base / name))
-        sock.close()
+        try:
+            sock.bind(str(base / name))
+        except OSError:
+            return tmp_path / "undiscoverable"
+        finally:
+            sock.close()
     return base.parent
 
 

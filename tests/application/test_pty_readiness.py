@@ -9,11 +9,24 @@ readiness path — the one that took an idle session from ~20% of a core to
 
 import asyncio
 import os
+import sys
+
+import pytest
 
 from porterminal.application.services import TerminalService
 from porterminal.application.services.terminal_service import (
     _make_ready_waiter,
     _PTYReadyWaiter,
+)
+
+# Windows runs a Proactor loop, which cannot watch arbitrary descriptors — the
+# code under test deliberately falls back to polling there, and the Windows PTY
+# backend reports no descriptor in the first place. Tests that drive the waiter
+# directly therefore only apply on a selector loop. The fallback behaviour is
+# covered separately and does run everywhere, including Windows.
+requires_selector_loop = pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="Proactor event loop cannot watch arbitrary descriptors",
 )
 
 
@@ -104,6 +117,7 @@ class FakeConnection:
         return True
 
 
+@requires_selector_loop
 async def test_waiter_wakes_when_the_descriptor_becomes_readable(default_dimensions):
     """The whole point: sleep until there is data, then return promptly."""
     pty = PipePTY(default_dimensions)
@@ -123,6 +137,7 @@ async def test_waiter_wakes_when_the_descriptor_becomes_readable(default_dimensi
         pty.close()
 
 
+@requires_selector_loop
 async def test_waiter_returns_on_timeout_when_nothing_arrives(default_dimensions):
     """An idle PTY must still hand control back, so a departed viewer is noticed."""
     pty = PipePTY(default_dimensions)
@@ -139,6 +154,7 @@ async def test_waiter_returns_on_timeout_when_nothing_arrives(default_dimensions
         pty.close()
 
 
+@requires_selector_loop
 async def test_waiter_unregisters_the_reader_on_close(default_dimensions):
     """A reader left on a closed descriptor would fire forever."""
     pty = PipePTY(default_dimensions)
