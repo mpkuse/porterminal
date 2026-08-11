@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from porterminal.infrastructure.paste_store import PasteImageStore, detect_image_type
+from porterminal.infrastructure.paste_store import AttachmentStore, detect_image_type
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"rest of the file"
 JPEG = b"\xff\xd8\xff\xe0" + b"rest of the file"
@@ -43,7 +43,7 @@ def test_rejects_everything_else(data):
 
 
 def test_save_writes_the_image_and_returns_its_path(tmp_path):
-    store = PasteImageStore(tmp_path / "pastes")
+    store = AttachmentStore(tmp_path / "pastes")
     path = store.save(PNG)
 
     assert path.exists()
@@ -54,7 +54,7 @@ def test_save_writes_the_image_and_returns_its_path(tmp_path):
 
 def test_saved_images_are_owner_only(tmp_path):
     """A pasted screenshot is as sensitive as anything else on the clipboard."""
-    store = PasteImageStore(tmp_path / "pastes")
+    store = AttachmentStore(tmp_path / "pastes")
     path = store.save(PNG)
 
     assert (path.stat().st_mode & 0o777) == 0o600
@@ -62,7 +62,7 @@ def test_saved_images_are_owner_only(tmp_path):
 
 
 def test_save_refuses_data_that_is_not_an_image(tmp_path):
-    store = PasteImageStore(tmp_path / "pastes")
+    store = AttachmentStore(tmp_path / "pastes")
 
     with pytest.raises(ValueError):
         store.save(b"#!/bin/sh\necho not a picture\n")
@@ -71,7 +71,7 @@ def test_save_refuses_data_that_is_not_an_image(tmp_path):
 
 
 def test_names_are_generated_so_pastes_cannot_collide_or_escape(tmp_path):
-    store = PasteImageStore(tmp_path / "pastes")
+    store = AttachmentStore(tmp_path / "pastes")
     first = store.save(PNG)
     second = store.save(PNG)
 
@@ -80,7 +80,7 @@ def test_names_are_generated_so_pastes_cannot_collide_or_escape(tmp_path):
 
 
 def test_prune_drops_images_past_the_age_limit(tmp_path):
-    store = PasteImageStore(tmp_path / "pastes", max_age_seconds=60)
+    store = AttachmentStore(tmp_path / "pastes", max_age_seconds=60)
     fresh = store.save(PNG)
     stale = store.save(PNG)
     old = time.time() - 3600
@@ -93,7 +93,7 @@ def test_prune_drops_images_past_the_age_limit(tmp_path):
 
 
 def test_prune_keeps_only_the_newest_when_there_are_too_many(tmp_path):
-    store = PasteImageStore(tmp_path / "pastes", max_files=3)
+    store = AttachmentStore(tmp_path / "pastes", max_files=3)
     saved = []
     for index in range(5):
         path = store.save(PNG)
@@ -111,7 +111,7 @@ def test_prune_keeps_only_the_newest_when_there_are_too_many(tmp_path):
 
 
 def test_clear_removes_everything(tmp_path):
-    store = PasteImageStore(tmp_path / "pastes")
+    store = AttachmentStore(tmp_path / "pastes")
     store.save(PNG)
     store.save(JPEG)
 
@@ -121,14 +121,14 @@ def test_clear_removes_everything(tmp_path):
 
 
 def test_pruning_an_absent_directory_is_harmless(tmp_path):
-    store = PasteImageStore(tmp_path / "never-created")
+    store = AttachmentStore(tmp_path / "never-created")
     store.prune()
     store.clear()
 
 
 def test_save_creates_the_directory_on_demand(tmp_path):
     nested = tmp_path / "a" / "b" / "pastes"
-    store = PasteImageStore(nested)
+    store = AttachmentStore(nested)
 
     path = store.save(PNG)
 

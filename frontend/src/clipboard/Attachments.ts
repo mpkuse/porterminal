@@ -21,9 +21,12 @@ const CHUNK_BYTES = 96 * 1024;
  * immediately instead of after uploading megabytes. */
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 
-export interface ImagePasteSender {
+export interface AttachmentSender {
     /** Whether this paste carried an image. If so, it has been sent. */
     trySendImage(tab: Tab, clipboardData: DataTransfer | null): boolean;
+
+    /** Send a file the user chose deliberately, from the system picker. */
+    sendFile(tab: Tab, file: File): void;
 }
 
 /** The first image on the clipboard, if any. */
@@ -48,14 +51,20 @@ function toBase64(bytes: Uint8Array): string {
     return btoa(binary);
 }
 
-export function createImagePasteSender(callbacks: {
+export function createAttachmentSender(callbacks: {
     send: (tab: Tab, message: Record<string, unknown>) => boolean;
     onTooLarge: (bytes: number) => void;
     onError: (message: string) => void;
-}): ImagePasteSender {
+}): AttachmentSender {
     let counter = 0;
 
-    async function upload(tab: Tab, file: File): Promise<void> {
+    /**
+     * @param named whether to tell the server the filename. A picked file keeps
+     * its extension so whatever opens it knows what it is; a pasted image has no
+     * meaningful name, and withholding it makes the server prove from the bytes
+     * that the thing really is an image.
+     */
+    async function upload(tab: Tab, file: File, named: boolean): Promise<void> {
         if (file.size > MAX_IMAGE_BYTES) {
             callbacks.onTooLarge(file.size);
             return;
@@ -70,7 +79,9 @@ export function createImagePasteSender(callbacks: {
         }
 
         const id = `${Date.now().toString(36)}-${(counter += 1)}`;
-        if (!callbacks.send(tab, { type: 'paste_image_begin', id, size: bytes.length })) {
+        const begin: Record<string, unknown> = { type: 'attach_begin', id, size: bytes.length };
+        if (named && file.name) begin.name = file.name;
+        if (!callbacks.send(tab, begin)) {
             callbacks.onError('not connected');
             return;
         }
@@ -78,17 +89,21 @@ export function createImagePasteSender(callbacks: {
             const piece = toBase64(bytes.subarray(offset, offset + CHUNK_BYTES));
             // Give up quietly if the socket closes mid-upload; the server drops
             // the partial image when the connection goes.
-            if (!callbacks.send(tab, { type: 'paste_image_chunk', id, data: piece })) return;
+            if (!callbacks.send(tab, { type: 'attach_chunk', id, data: piece })) return;
         }
-        callbacks.send(tab, { type: 'paste_image_end', id });
+        callbacks.send(tab, { type: 'attach_end', id });
     }
 
     return {
         trySendImage(tab: Tab, clipboardData: DataTransfer | null): boolean {
             const file = findImage(clipboardData);
             if (!file) return false;
-            void upload(tab, file);
+            void upload(tab, file, false);
             return true;
+        },
+
+        sendFile(tab: Tab, file: File): void {
+            void upload(tab, file, true);
         },
     };
 }

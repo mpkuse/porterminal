@@ -81,8 +81,10 @@ node copy.e2e.mjs; copy_rc=$?
 echo
 node mobile-copy-paste.e2e.mjs; mobile_rc=$?
 echo
-node image-paste.e2e.mjs; image_rc=$?
+node attach.e2e.mjs; image_rc=$?
+echo
+node mobile-attach.e2e.mjs; mattach_rc=$?
 set -e
 [ "$touch_rc" -eq 0 ] && [ "$dex_rc" -eq 0 ] && [ "$fit_rc" -eq 0 ] \
     && [ "$paste_rc" -eq 0 ] && [ "$hint_rc" -eq 0 ] && [ "$toprow_rc" -eq 0 ] \
-    && [ "$copy_rc" -eq 0 ] && [ "$mobile_rc" -eq 0 ] && [ "$image_rc" -eq 0 ]
+    && [ "$copy_rc" -eq 0 ] && [ "$mobile_rc" -eq 0 ] && [ "$image_rc" -eq 0 ] && [ "$mattach_rc" -eq 0 ]

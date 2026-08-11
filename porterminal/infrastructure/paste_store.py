@@ -50,7 +50,24 @@ def detect_image_type(data: bytes) -> tuple[str, str] | None:
     return None
 
 
-class PasteImageStore:
+def _safe_suffix(filename: str) -> str:
+    """The extension of a client-supplied name, reduced to something harmless.
+
+    Only the final extension is kept, and only if it is short and alphanumeric.
+    Everything else — directories, dots, separators, anything exotic — is
+    dropped rather than sanitised, because the file is being renamed anyway and
+    the extension is a convenience for whatever opens it, not an identity.
+    """
+    tail = filename.replace("\\", "/").rsplit("/", 1)[-1]
+    _, _, extension = tail.rpartition(".")
+    if not extension or extension == tail:
+        return ""
+    if len(extension) > 10 or not extension.isalnum():
+        return ""
+    return "." + extension.lower()
+
+
+class AttachmentStore:
     """Writes pasted images into a directory and keeps it from growing forever."""
 
     def __init__(
@@ -67,17 +84,29 @@ class PasteImageStore:
     def directory(self) -> Path:
         return self._directory
 
-    def save(self, data: bytes) -> Path:
-        """Write an image and return its path.
+    def save(self, data: bytes, filename: str | None = None) -> Path:
+        """Write a file and return its path.
 
-        Raises ``ValueError`` if the bytes are not a supported image. The name
-        is generated here — a client-supplied filename could escape the
-        directory or overwrite an earlier paste.
+        With no ``filename`` the content must be a recognisable image, and the
+        extension comes from its leading bytes. That is the case for a pasted
+        image: nothing names it, so believing a claimed type would let a caller
+        write an arbitrary file and label it a picture.
+
+        With a ``filename`` the user picked this file deliberately through the
+        system picker, so its type is not second-guessed — attaching a PDF or a
+        log is the point. Only the extension is taken from the name, sanitised;
+        the rest is discarded so nothing can escape the directory or overwrite
+        an earlier attachment.
+
+        Raises ``ValueError`` if unnamed data is not a supported image.
         """
-        detected = detect_image_type(data)
-        if detected is None:
-            raise ValueError("not a supported image")
-        _, suffix = detected
+        if filename is None:
+            detected = detect_image_type(data)
+            if detected is None:
+                raise ValueError("not a supported image")
+            _, suffix = detected
+        else:
+            suffix = _safe_suffix(filename)
 
         self._directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         name = f"{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(4)}{suffix}"

@@ -2523,17 +2523,30 @@ html, body {
         --touch-row-height: 44px;
     }
 
+    /* Twelve keys cannot be 44px wide on a 390px phone — that is 528px of key
+     * across a screen that has 390. Something has to give, and the options were
+     * a horizontal scroll (a key you cannot see is worse than a small one) or
+     * more lines. Lines win: every key stays visible and reachable.
+     *
+     * Keys grow to share the width evenly and never shrink below the minimum
+     * target, so a row holds as many as fit and wraps the rest underneath. */
     #toolbar .toolbar-row {
-        height: var(--touch-row-height);
+        height: auto;
         min-height: var(--touch-row-height);
+        flex-wrap: wrap;
+        overflow-x: visible;
     }
 
     #toolbar .tool-btn {
         height: var(--touch-row-height);
+        min-width: var(--touch-row-height);
+        /* Never below the touch minimum, and allowed to share out a line's
+         * leftover space so the row does not end in a gap — but capped, because
+         * uncapped growth made a single key on a short line three times the
+         * width of its neighbours. */
+        flex: 1 1 auto;
+        max-width: 96px;
         font-size: 14px;
-        /* Tighter than the desktop 10px. The larger text would otherwise push
-         * the last keys of the second row into a horizontal scroll, and a key
-         * you have to scroll to find is worse than a slightly narrow one. */
         padding: 0 6px;
     }
 }

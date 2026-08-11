@@ -125,8 +125,8 @@ export function createConnectionService(
         onSessionInfo: (tab: Tab, sessionId: string, tabId: string | null) => void;
         onDisconnect: () => void;
         onReconnectFailed: () => void;
-        onImagePasted?: (tab: Tab, path: string) => void;
-        onImagePasteFailed?: (tab: Tab, message: string) => void;
+        onAttachmentSaved?: (tab: Tab, path: string) => void;
+        onAttachmentFailed?: (tab: Tab, message: string) => void;
     }
 ): ConnectionService {
     const textEncoder = new TextEncoder();
@@ -526,11 +526,11 @@ export function createConnectionService(
                             case 'zellij_size_unlock':
                                 setFixedTerminalGrid(tab, null);
                                 break;
-                            case 'paste_image_saved':
-                                callbacks.onImagePasted?.(tab, String(msg.path ?? ''));
+                            case 'attach_saved':
+                                callbacks.onAttachmentSaved?.(tab, String(msg.path ?? ''));
                                 break;
-                            case 'paste_image_failed':
-                                callbacks.onImagePasteFailed?.(tab, String(msg.message ?? 'paste failed'));
+                            case 'attach_failed':
+                                callbacks.onAttachmentFailed?.(tab, String(msg.message ?? 'paste failed'));
                                 break;
                             case 'resize_sync':
                                 // Server rejected our resize or is syncing dimensions

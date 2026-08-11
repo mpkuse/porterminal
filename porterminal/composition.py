@@ -22,7 +22,7 @@ from porterminal.domain import (
     TerminalDimensions,
 )
 from porterminal.infrastructure.config import ConfigService, ShellDetector
-from porterminal.infrastructure.paste_store import PasteImageStore
+from porterminal.infrastructure.paste_store import AttachmentStore
 from porterminal.infrastructure.registry import UserConnectionRegistry
 from porterminal.infrastructure.repositories import InMemorySessionRepository, InMemoryTabRepository
 from porterminal.infrastructure.zellij import NativeZellijClientDetector
@@ -215,14 +215,14 @@ def create_container(
         "porterminal",
         "pastes",
     )
-    paste_image_store = PasteImageStore(paste_dir)
+    attachment_store = AttachmentStore(paste_dir)
     terminal_service = TerminalService(
         zellij_client_running_provider=zellij_detector.has_descendant_client,
         zellij_native_sizes_provider=zellij_detector.native_client_sizes,
         zellij_session_under_pty_provider=zellij_detector.zellij_session_under_pty,
         zellij_snapshot_refresher=zellij_detector.refresh,
         zellij_detach_provider=zellij_detector.detach_client,
-        paste_image_store=paste_image_store,
+        attachment_store=attachment_store,
     )
 
     # Create a shell provider closure for ManagementService

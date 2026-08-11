@@ -81,8 +81,8 @@ const kinds = frames
     .filter((f) => f.trimStart().startsWith('{'))
     .map((f) => { try { return JSON.parse(f).type; } catch { return null; } })
     .filter(Boolean);
-check('the upload protocol is used', kinds.includes('paste_image_begin')
-    && kinds.includes('paste_image_chunk') && kinds.includes('paste_image_end'),
+check('the upload protocol is used', kinds.includes('attach_begin')
+    && kinds.includes('attach_chunk') && kinds.includes('attach_end'),
     JSON.stringify([...new Set(kinds)]));
 
 const added = readdirSync(PASTE_DIR).filter((f) => !before.has(f));

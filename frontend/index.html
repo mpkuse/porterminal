@@ -75,6 +75,9 @@
 
         <!-- Bottom Toolbar - Two rows -->
         <!-- Buttons with data-key are generated from config/keys.ts -->
+        <!-- Opens the system picker, which offers the gallery, the camera and
+             the file manager. Hidden: the toolbar button stands in for it. -->
+        <input type="file" id="attach-input" hidden>
         <div id="toolbar">
             <div class="toolbar-row" id="toolbar-row1">
                 <button class="tool-btn" id="btn-escape">Esc</button>
@@ -89,6 +92,8 @@
                         data-send='["\u000f",80,"d"]' title="Detach from Zellij">Detach</button>
                 <!-- Generated buttons inserted here -->
                 <button class="tool-btn icon" id="btn-paste">⎘</button>
+                <button class="tool-btn icon" id="btn-attach"
+                        title="Attach a photo or file from this device">📎</button>
             </div>
             <div class="toolbar-row hidden" id="toolbar-row3">
                 <!-- Custom buttons from config inserted here -->

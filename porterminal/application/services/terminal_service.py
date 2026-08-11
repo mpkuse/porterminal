@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 
 
 @dataclass
-class ImageUpload:
+class IncomingAttachment:
     """An image being carried over from the browser, one chunk at a time.
 
     A paste has to be chunked because terminal input is capped at a few
@@ -37,6 +37,9 @@ class ImageUpload:
 
     upload_id: str
     declared_size: int
+    # Set when the user chose the file through the system picker. Its extension
+    # is kept; its absence means the content must prove it is an image.
+    filename: str | None = None
     chunks: list[bytes] = field(default_factory=list)
     received: int = 0
 
@@ -90,9 +93,9 @@ INTERACTIVE_THRESHOLD = 64  # Bytes - flush immediately for very small data
 MAX_INPUT_SIZE = 4096
 # Ceiling on a pasted image. Generous for a screenshot, small enough that a
 # client cannot fill the disk one paste at a time.
-MAX_PASTED_IMAGE_BYTES = 10 * 1024 * 1024
+MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
 # Largest single chunk accepted, before base64 decoding.
-MAX_IMAGE_CHUNK_BYTES = 256 * 1024
+MAX_ATTACHMENT_CHUNK_BYTES = 256 * 1024
 FLOW_PAUSE_TIMEOUT = 5.0  # seconds - auto-resume if client stops sending ACKs (was 15s)
 LOCAL_ECHO_MAX_BYTES = 128
 # How often each Zellij-attached tab checks whether its client is still alive,
@@ -216,7 +219,7 @@ class TerminalService:
         ) = None,
         zellij_snapshot_refresher: Callable[[], None] | None = None,
         zellij_detach_provider: Callable[[int], bool] | None = None,
-        paste_image_store: Any | None = None,
+        attachment_store: Any | None = None,
     ) -> None:
         self._rate_limit_config = rate_limit_config or RateLimitConfig()
         self._max_input_size = max_input_size
@@ -261,8 +264,8 @@ class TerminalService:
         self._on_session_exited: Callable[[Session], Awaitable[None]] | None = None
         # Where a pasted image is written, and the partial uploads still
         # arriving. One in flight per connection; dropped when it disconnects.
-        self._paste_image_store = paste_image_store
-        self._image_uploads: dict[ConnectionPort, ImageUpload] = {}
+        self._attachment_store = attachment_store
+        self._attachments: dict[ConnectionPort, IncomingAttachment] = {}
 
     def get_zellij_size_lock(self, session_id: str) -> TerminalDimensions | None:
         """Return the native-client grid currently protecting a session."""
@@ -304,7 +307,7 @@ class TerminalService:
         self._flow_state.pop(connection, None)
         # Drop any half-received image with it, so an abandoned paste cannot
         # hold its bytes in memory until the process exits.
-        self._image_uploads.pop(connection, None)
+        self._attachments.pop(connection, None)
 
         if session_id not in self._session_connections:
             return 0
@@ -1126,12 +1129,12 @@ class TerminalService:
                 flow.paused = False
                 flow.pause_time = None
                 logger.debug("Connection resumed (client caught up) session_id=%s", session.id)
-        elif msg_type == "paste_image_begin":
-            self._begin_image_upload(message, connection)
-        elif msg_type == "paste_image_chunk":
-            await self._append_image_chunk(message, connection)
-        elif msg_type == "paste_image_end":
-            await self._finish_image_upload(session, message, connection)
+        elif msg_type == "attach_begin":
+            self._begin_attachment(message, connection)
+        elif msg_type == "attach_chunk":
+            await self._append_attachment_chunk(message, connection)
+        elif msg_type == "attach_end":
+            await self._finish_attachment(session, message, connection)
         elif msg_type == "zellij_size_unlock":
             # Browser buffer transitions are not authoritative. In particular,
             # mobile rendering changes can transiently switch xterm buffers.
@@ -1144,96 +1147,99 @@ class TerminalService:
         else:
             logger.warning("Unknown message type session_id=%s type=%s", session.id, msg_type)
 
-    def _begin_image_upload(
+    def _begin_attachment(
         self,
         message: dict[str, Any],
         connection: ConnectionPort,
     ) -> None:
         """Start receiving a pasted image, replacing any half-finished one."""
-        if self._paste_image_store is None:
+        if self._attachment_store is None:
             return
         try:
             declared = int(message.get("size", 0))
         except (TypeError, ValueError):
             declared = 0
         upload_id = str(message.get("id", ""))
-        if not upload_id or declared <= 0 or declared > MAX_PASTED_IMAGE_BYTES:
-            self._image_uploads.pop(connection, None)
+        if not upload_id or declared <= 0 or declared > MAX_ATTACHMENT_BYTES:
+            self._attachments.pop(connection, None)
             return
-        self._image_uploads[connection] = ImageUpload(upload_id, declared)
+        name = message.get("name")
+        self._attachments[connection] = IncomingAttachment(
+            upload_id, declared, filename=name if isinstance(name, str) and name else None
+        )
 
-    async def _append_image_chunk(
+    async def _append_attachment_chunk(
         self,
         message: dict[str, Any],
         connection: ConnectionPort,
     ) -> None:
         """Accumulate one chunk, abandoning the upload if it misbehaves."""
-        upload = self._image_uploads.get(connection)
+        upload = self._attachments.get(connection)
         if upload is None or str(message.get("id", "")) != upload.upload_id:
             return
 
         encoded = message.get("data")
-        if not isinstance(encoded, str) or len(encoded) > MAX_IMAGE_CHUNK_BYTES:
-            await self._fail_image_upload(connection, "chunk rejected")
+        if not isinstance(encoded, str) or len(encoded) > MAX_ATTACHMENT_CHUNK_BYTES:
+            await self._fail_attachment(connection, "chunk rejected")
             return
         try:
             chunk = base64.b64decode(encoded, validate=True)
         except (ValueError, binascii.Error):
-            await self._fail_image_upload(connection, "chunk was not valid base64")
+            await self._fail_attachment(connection, "chunk was not valid base64")
             return
 
         upload.received += len(chunk)
         # Check against both limits: the client's own declared size and the
         # absolute ceiling, so a small declaration cannot be used to sneak past.
-        if upload.received > min(upload.declared_size, MAX_PASTED_IMAGE_BYTES):
-            await self._fail_image_upload(connection, "image larger than declared")
+        if upload.received > min(upload.declared_size, MAX_ATTACHMENT_BYTES):
+            await self._fail_attachment(connection, "image larger than declared")
             return
         upload.chunks.append(chunk)
 
-    async def _finish_image_upload(
+    async def _finish_attachment(
         self,
         session: Session[PTYPort],
         message: dict[str, Any],
         connection: ConnectionPort,
     ) -> None:
         """Write the assembled image out and tell the client where it landed."""
-        upload = self._image_uploads.pop(connection, None)
-        store = self._paste_image_store
+        upload = self._attachments.pop(connection, None)
+        store = self._attachment_store
         if upload is None or store is None:
             return
         if str(message.get("id", "")) != upload.upload_id:
-            await self._fail_image_upload(connection, "upload id did not match")
+            await self._fail_attachment(connection, "upload id did not match")
             return
 
         data = b"".join(upload.chunks)
         if not data:
-            await self._fail_image_upload(connection, "no image data")
+            await self._fail_attachment(connection, "no image data")
             return
 
         try:
-            path = await asyncio.to_thread(store.save, data)
+            path = await asyncio.to_thread(store.save, data, upload.filename)
         except ValueError:
-            await self._fail_image_upload(connection, "not a supported image")
+            await self._fail_attachment(connection, "not a supported image")
             return
         except OSError:
             logger.exception("Could not store pasted image session_id=%s", session.id)
-            await self._fail_image_upload(connection, "could not store the image")
+            await self._fail_attachment(connection, "could not store the image")
             return
 
         logger.info(
-            "Stored pasted image session_id=%s bytes=%d path=%s",
+            "Stored attachment session_id=%s bytes=%d path=%s",
             session.id,
             len(data),
             path,
         )
         await connection.send_message(
-            {"type": "paste_image_saved", "id": upload.upload_id, "path": str(path)}
+            {"type": "attach_saved", "id": upload.upload_id, "path": str(path)}
         )
 
-    async def _fail_image_upload(self, connection: ConnectionPort, reason: str) -> None:
-        self._image_uploads.pop(connection, None)
+    async def _fail_attachment(self, connection: ConnectionPort, reason: str) -> None:
+        self._attachments.pop(connection, None)
         with suppress(Exception):
-            await connection.send_message({"type": "paste_image_failed", "message": reason})
+            await connection.send_message({"type": "attach_failed", "message": reason})
 
     async def _handle_resize(
         self,

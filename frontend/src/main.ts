@@ -32,7 +32,7 @@ import { createGestureRecognizer } from '@/gestures/GestureRecognizer';
 
 // Clipboard
 import { createClipboardManager, encodePaste } from '@/clipboard/ClipboardManager';
-import { createImagePasteSender } from '@/clipboard/ImagePaste';
+import { createAttachmentSender } from '@/clipboard/Attachments';
 
 // Terminal
 import { createResizeManager } from '@/terminal/ResizeManager';
@@ -391,7 +391,7 @@ async function init(): Promise<void> {
             onReconnectFailed: () => {
                 disconnectOverlay.show();
             },
-            onImagePasted: (tab, path) => {
+            onAttachmentSaved: (tab, path) => {
                 if (!path) return;
                 // Type the path the server wrote it to. Quoted, because the
                 // directory or the generated name could contain a space and the
@@ -402,7 +402,7 @@ async function init(): Promise<void> {
                     encodePaste(quoted, tab.term.modes.bracketedPasteMode),
                 );
             },
-            onImagePasteFailed: (_tab, message) => {
+            onAttachmentFailed: (_tab, message) => {
                 showToast(document.body, 'selection-hint-toast',
                     `Could not paste image: ${message}`, 'error');
             },
@@ -472,7 +472,7 @@ async function init(): Promise<void> {
     // Images cannot travel down a terminal: the clipboard is on this device and
     // the shell is on the server. They are shipped over the data plane, written
     // to a file there, and the resulting path is typed in instead.
-    const imagePaste = createImagePasteSender({
+    const attachments = createAttachmentSender({
         send: (tab, message) => connectionService.sendControl(tab, message),
         onTooLarge: (bytes) => showToast(
             document.body,
@@ -484,10 +484,28 @@ async function init(): Promise<void> {
             document.body, 'selection-hint-toast', `Could not paste image: ${message}`, 'error'),
     });
 
+    // Attach button: opens the system picker, which on a phone offers the
+    // gallery, the camera and the file manager. This is the only way to get a
+    // screenshot off a phone and into the shell — mobile browsers do not put
+    // images on the clipboard where a page can reach them, so the paste route
+    // above is desktop-only in practice.
+    const attachInput = document.getElementById('attach-input') as HTMLInputElement | null;
+    const attachButton = document.getElementById('btn-attach');
+    if (attachInput && attachButton) {
+        setupTapButton('btn-attach', () => attachInput.click());
+        attachInput.addEventListener('change', () => {
+            const file = attachInput.files?.[0];
+            const tab = tabService.activeTab;
+            if (file && tab) attachments.sendFile(tab, file);
+            // Clear it so choosing the same file twice fires change again.
+            attachInput.value = '';
+        });
+    }
+
     document.addEventListener('paste', (event: ClipboardEvent) => {
         const tab = tabService.activeTab;
         if (!tab) return;
-        if (imagePaste.trySendImage(tab, event.clipboardData)) {
+        if (attachments.trySendImage(tab, event.clipboardData)) {
             // Stop xterm pasting the image's filename as text alongside it.
             event.preventDefault();
             event.stopPropagation();
