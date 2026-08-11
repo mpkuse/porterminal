@@ -558,6 +558,33 @@ async function init(): Promise<void> {
     // Setup UI components
     selectionBar.setup();
 
+    // Ctrl+Shift+C / Ctrl+Shift+V — what every terminal uses, and what this app
+    // had no binding for at all. Ctrl+Shift+C in particular was listed as a key
+    // to hand to the browser, so it opened the DevTools element picker and
+    // never copied. Both are claimed only when they have something to do, so
+    // the DevTools shortcuts still work the rest of the time.
+    document.addEventListener('keydown', (event: KeyboardEvent) => {
+        if (!event.ctrlKey || !event.shiftKey || event.altKey || event.metaKey) return;
+        const key = event.key.toLowerCase();
+
+        if (key === 'c') {
+            const selection = tabService.activeTab?.term.getSelection() ?? '';
+            if (!selection) return;
+            event.preventDefault();
+            event.stopPropagation();
+            clipboardManager.copy(selection, 'ctrl-shift-c');
+            selectionBar.hide();
+            return;
+        }
+
+        if (key === 'v') {
+            if (!tabService.activeTab) return;
+            event.preventDefault();
+            event.stopPropagation();
+            void pasteClipboardIntoTerminal();
+        }
+    }, { capture: true });
+
     // Test hook, gated behind ?e2e — lets Playwright drive the active terminal
     // deterministically (the WebGL renderer exposes no per-cell DOM to target).
     if (new URLSearchParams(window.location.search).has('e2e')) {
