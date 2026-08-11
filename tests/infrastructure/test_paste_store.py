@@ -1,6 +1,7 @@
 """Tests for storing images pasted from a browser."""
 
 import os
+import sys
 import time
 from pathlib import Path
 
@@ -52,6 +53,10 @@ def test_save_writes_the_image_and_returns_its_path(tmp_path):
     assert path.parent == tmp_path / "pastes"
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="POSIX permission bits do not exist on Windows",
+)
 def test_saved_images_are_owner_only(tmp_path):
     """A pasted screenshot is as sensitive as anything else on the clipboard."""
     store = AttachmentStore(tmp_path / "pastes")
