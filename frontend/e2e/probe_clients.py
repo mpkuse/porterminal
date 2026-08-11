@@ -3,6 +3,7 @@
 winsize, marking which are descendants of the Porterminal server listening on a
 given port. Zellij renders every attached client at the min(rows) x min(cols),
 so comparing these winsizes shows exactly who is shrinking whom."""
+
 import fcntl
 import os
 import re
@@ -28,7 +29,7 @@ for e in os.listdir("/proc"):
     pid = int(e)
     try:
         stat = open(f"/proc/{pid}/stat").read()
-        ppid = int(stat[stat.rfind(")") + 2:].split()[1])
+        ppid = int(stat[stat.rfind(")") + 2 :].split()[1])
         raw = open(f"/proc/{pid}/cmdline", "rb").read().split(b"\0")
         cmd = [c.decode("utf-8", "replace") for c in raw if c]
     except Exception:

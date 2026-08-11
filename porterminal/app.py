@@ -192,9 +192,7 @@ def create_app() -> FastAPI:
     app.add_middleware(GZipMiddleware, minimum_size=1024)
 
     @app.middleware("http")
-    async def require_api_token(
-        request: Request, call_next: RequestResponseEndpoint
-    ) -> Response:
+    async def require_api_token(request: Request, call_next: RequestResponseEndpoint) -> Response:
         """Refuse API calls that do not carry a valid token.
 
         Only applies when a password is configured; an instance running without
@@ -392,10 +390,7 @@ def create_app() -> FastAPI:
                     label_norm = str(label).strip()
                     if not label_norm:
                         raise ValueError("label cannot be empty")
-                    if any(
-                        str(s.get("name", "")).lower() == label_norm.lower()
-                        for s in snippets
-                    ):
+                    if any(str(s.get("name", "")).lower() == label_norm.lower() for s in snippets):
                         raise ValueError(f"Quick command '{label_norm}' already exists")
                     snippets.append({"name": label_norm, "command": str(send)})
                     _save_snippets_file(path, snippets)
@@ -426,8 +421,7 @@ def create_app() -> FastAPI:
                     path = Path(snippets_path)
                     snippets = _load_snippets_file(path)
                     new_snippets = [
-                        s for s in snippets
-                        if str(s.get("name", "")).lower() != label.lower()
+                        s for s in snippets if str(s.get("name", "")).lower() != label.lower()
                     ]
                     if len(new_snippets) != len(snippets):
                         _save_snippets_file(path, new_snippets)

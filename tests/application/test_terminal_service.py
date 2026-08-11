@@ -141,9 +141,7 @@ async def test_submitted_line_raises_the_sweep_cadence(sample_session, fake_pty)
     connection = FakeConnection()
     service._register_connection(str(sample_session.id), connection)
     original_dimensions = sample_session.dimensions
-    assert service._zellij_sweep_interval() == (
-        terminal_service_module.ZELLIJ_SWEEP_INTERVAL_IDLE
-    )
+    assert service._zellij_sweep_interval() == (terminal_service_module.ZELLIJ_SWEEP_INTERVAL_IDLE)
 
     await service._handle_binary_input(
         sample_session,
@@ -175,9 +173,7 @@ async def test_unsubmitted_input_leaves_the_sweep_idle(sample_session):
         connection,
     )
 
-    assert service._zellij_sweep_interval() == (
-        terminal_service_module.ZELLIJ_SWEEP_INTERVAL_IDLE
-    )
+    assert service._zellij_sweep_interval() == (terminal_service_module.ZELLIJ_SWEEP_INTERVAL_IDLE)
 
 
 async def test_browser_cannot_release_zellij_size_lock(sample_session):
@@ -213,9 +209,7 @@ async def test_resize_is_rejected_while_native_zellij_grid_is_locked(sample_sess
     )
 
     assert sample_session.dimensions == locked
-    assert connection.messages == [
-        {"type": "resize_sync", "cols": 155, "rows": 42}
-    ]
+    assert connection.messages == [{"type": "resize_sync", "cols": 155, "rows": 42}]
 
 
 async def test_process_monitor_releases_lock_after_zellij_client_exits(sample_session):
@@ -315,7 +309,7 @@ async def test_larger_browser_wins_and_smaller_locks_to_it():
     await service._reconcile_zellij_group("work")
 
     assert laptop.dimensions == TerminalDimensions(cols=200, rows=50)
-    assert service.get_zellij_size_lock("laptop") is None          # driver, not resized
+    assert service.get_zellij_size_lock("laptop") is None  # driver, not resized
     assert lc.messages == []
     assert phone.dimensions == TerminalDimensions(cols=200, rows=50)
     assert service.get_zellij_size_lock("phone") == TerminalDimensions(cols=200, rows=50)
@@ -332,7 +326,7 @@ async def test_phone_started_session_grows_when_laptop_joins():
 
     await service._reconcile_zellij_group("work")
     assert phone.dimensions == TerminalDimensions(cols=90, rows=40)
-    assert service.get_zellij_size_lock("phone") is None            # sole client -> driver
+    assert service.get_zellij_size_lock("phone") is None  # sole client -> driver
 
     laptop = _browser_session("laptop", 200, 50)
     lc = FakeConnection()

@@ -17,9 +17,7 @@ def _add_process(
     process_dir = proc_root / str(pid)
     process_dir.mkdir()
     (process_dir / "cmdline").write_bytes(b"\0".join(arg.encode() for arg in arguments) + b"\0")
-    (process_dir / "stat").write_text(
-        f"{pid} ({Path(arguments[0]).name}) S {parent_pid} 0 0 0 0\n"
-    )
+    (process_dir / "stat").write_text(f"{pid} ({Path(arguments[0]).name}) S {parent_pid} 0 0 0 0\n")
 
 
 SESSION_SOCKET = "/run/user/1000/zellij/contract_version_1/work"
@@ -205,9 +203,7 @@ def test_zero_ttl_disables_the_snapshot_cache(tmp_path, monkeypatch):
     proc_root.mkdir()
     _add_process(proc_root, 300, 1, ["bash"])
 
-    detector = NativeZellijClientDetector(
-        proc_root=proc_root, server_pid=100, snapshot_ttl=0
-    )
+    detector = NativeZellijClientDetector(proc_root=proc_root, server_pid=100, snapshot_ttl=0)
     scans = _count_process_scans(detector, monkeypatch)
 
     for _ in range(3):
@@ -251,9 +247,7 @@ def test_refresh_skips_every_scan_when_no_zellij_session_exists(tmp_path, monkey
 
     empty = tmp_path / "sockets"
     empty.mkdir()
-    detector = NativeZellijClientDetector(
-        proc_root=proc_root, server_pid=100, socket_dirs=[empty]
-    )
+    detector = NativeZellijClientDetector(proc_root=proc_root, server_pid=100, socket_dirs=[empty])
     scans = _count_process_scans(detector, monkeypatch)
 
     detector.refresh()

@@ -211,12 +211,8 @@ class TerminalService:
         rate_limit_config: RateLimitConfig | None = None,
         max_input_size: int = MAX_INPUT_SIZE,
         zellij_client_running_provider: Callable[[int], bool] | None = None,
-        zellij_native_sizes_provider: (
-            Callable[[str], list[TerminalDimensions]] | None
-        ) = None,
-        zellij_session_under_pty_provider: (
-            Callable[[int], str | None] | None
-        ) = None,
+        zellij_native_sizes_provider: (Callable[[str], list[TerminalDimensions]] | None) = None,
+        zellij_session_under_pty_provider: (Callable[[int], str | None] | None) = None,
         zellij_snapshot_refresher: Callable[[], None] | None = None,
         zellij_detach_provider: Callable[[int], bool] | None = None,
         attachment_store: Any | None = None,
@@ -585,9 +581,7 @@ class TerminalService:
                             # Acquire lock, add to buffer, snapshot connections
                             async with lock:
                                 session.add_output(data)
-                                connections = list(
-                                    self._session_connections.get(session_id, set())
-                                )
+                                connections = list(self._session_connections.get(session_id, set()))
                             # Broadcast outside lock
                             await self._send_to_connections(connections, data)
                         else:
@@ -605,9 +599,7 @@ class TerminalService:
                 except Exception as e:
                     logger.error("PTY read error session_id=%s: %s", session.id, e)
                     await flush_batch()  # Flush any pending data
-                    await self._broadcast_output(
-                        session_id, f"\r\n[PTY error: {e}]\r\n".encode()
-                    )
+                    await self._broadcast_output(session_id, f"\r\n[PTY error: {e}]\r\n".encode())
                     break
 
                 # Tiered batch interval: faster for small batches, slower for large
@@ -639,8 +631,7 @@ class TerminalService:
                 if batch_buffer:
                     timeout = max(
                         0.0,
-                        batch_interval
-                        - (asyncio.get_running_loop().time() - last_flush_time),
+                        batch_interval - (asyncio.get_running_loop().time() - last_flush_time),
                     )
                 else:
                     timeout = PTY_IDLE_WAKE_INTERVAL
@@ -787,6 +778,7 @@ class TerminalService:
             return TerminalDimensions.clamped(
                 min(d.cols for d in natives), min(d.rows for d in natives)
             )
+
         # No native client: the largest browser (by area) wins and keeps its
         # EXACT grid. Adopting one client's rectangle (rather than the per-axis
         # max) guarantees that client is an unlocked "driver" whose terminal is
@@ -842,7 +834,11 @@ class TerminalService:
                     self._zellij_size_locks[sid] = authority
                     await self._broadcast_message(
                         sid,
-                        {"type": "zellij_size_lock", "cols": authority.cols, "rows": authority.rows},
+                        {
+                            "type": "zellij_size_lock",
+                            "cols": authority.cols,
+                            "rows": authority.rows,
+                        },
                     )
             elif sid in self._zellij_size_locks:
                 del self._zellij_size_locks[sid]
@@ -949,10 +945,7 @@ class TerminalService:
         started_at = asyncio.get_running_loop().time()
         current_task = asyncio.current_task()
         try:
-            while (
-                session_id in self._zellij_size_locks
-                or session_id in self._session_zellij_name
-            ):
+            while session_id in self._zellij_size_locks or session_id in self._session_zellij_name:
                 # Keep the process scan off the event loop. Monitors for other
                 # sessions polling in the same window reuse this snapshot, so the
                 # cost does not grow with the number of attached tabs.
@@ -971,10 +964,7 @@ class TerminalService:
                 elif saw_client:
                     await self._on_zellij_client_exited(session_id)
                     return
-                elif (
-                    asyncio.get_running_loop().time() - started_at
-                    >= ZELLIJ_CLIENT_START_TIMEOUT
-                ):
+                elif asyncio.get_running_loop().time() - started_at >= ZELLIJ_CLIENT_START_TIMEOUT:
                     # The attach command failed or never launched; do not leave
                     # a stale fixed grid on the ordinary shell.
                     await self._on_zellij_client_exited(session_id)
@@ -1045,15 +1035,12 @@ class TerminalService:
             try:
                 detached = await asyncio.to_thread(detach, root_pid)
             except Exception:
-                logger.exception(
-                    "Failed to detach Zellij client session_id=%s", session_id
-                )
+                logger.exception("Failed to detach Zellij client session_id=%s", session_id)
                 return
             if detached:
                 session.touch(datetime.now(UTC))
                 logger.info(
-                    "Detached Zellij client after last browser disconnected "
-                    "session_id=%s",
+                    "Detached Zellij client after last browser disconnected session_id=%s",
                     session_id,
                 )
         finally:
