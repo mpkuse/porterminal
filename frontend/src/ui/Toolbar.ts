@@ -46,6 +46,7 @@ export function renderToolbar(): void {
     const row2 = document.getElementById('toolbar-row2');
     const backspaceBtn = document.getElementById('btn-backspace');
     const pasteBtn = document.getElementById('btn-paste');
+    const attachBtn = document.getElementById('btn-attach');
 
     if (!row1 || !row2 || !backspaceBtn) return;
 
@@ -75,6 +76,9 @@ export function renderToolbar(): void {
         if (ROW2_EXCLUDE.has(config.key)) continue;
         if (config.key === ROW2_PASTE_BEFORE && pasteBtn) {
             row2.appendChild(pasteBtn);
+            // Attach sits beside Paste: both put something from this device
+            // into the terminal.
+            if (attachBtn) row2.appendChild(attachBtn);
         }
         row2.appendChild(renderButton(config));
     }

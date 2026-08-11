@@ -8,12 +8,17 @@ import sys
 from pathlib import Path
 
 import bcrypt
+import pytest
 import yaml
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 LAUNCHER = PROJECT_ROOT / "run_on_localhost.sh"
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="the launcher is a shell script, which Windows cannot execute",
+)
 def test_symlink_launcher_supports_managed_config_and_password_stdin(tmp_path: Path) -> None:
     command = tmp_path / "porterminal"
     command.symlink_to(LAUNCHER)

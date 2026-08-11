@@ -185,9 +185,7 @@ class NativeZellijClientDetector:
         """Parse ``ss -xp`` into (local_addr, local_cookie, peer_cookie, pids)
         rows. Returns [] if ss is unavailable."""
         try:
-            proc = subprocess.run(
-                ["ss", "-xp"], capture_output=True, text=True, timeout=2.0
-            )
+            proc = subprocess.run(["ss", "-xp"], capture_output=True, text=True, timeout=2.0)
         except (OSError, subprocess.SubprocessError):
             return []
         rows: list[tuple[str, str, str, set[int]]] = []
@@ -299,11 +297,7 @@ class NativeZellijClientDetector:
                 raw = (entry / "cmdline").read_bytes()
             except OSError:
                 continue
-            arguments = [
-                part.decode(errors="replace")
-                for part in raw.split(b"\0")
-                if part
-            ]
+            arguments = [part.decode(errors="replace") for part in raw.split(b"\0") if part]
             if arguments:
                 processes.append((int(entry.name), arguments))
         return processes

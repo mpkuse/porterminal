@@ -35,6 +35,11 @@ export interface ConnectionService {
     /** Send a resize message */
     sendResize(tab: Tab, cols: number, rows: number): void;
 
+    /** Send a JSON control message on the data plane. Returns false if the
+     * socket is not open, so callers can abandon a multi-message exchange
+     * rather than send half of one. */
+    sendControl(tab: Tab, message: Record<string, unknown>): boolean;
+
     /** Check if a tab is connected */
     isConnected(tab: Tab): boolean;
 
@@ -120,6 +125,8 @@ export function createConnectionService(
         onSessionInfo: (tab: Tab, sessionId: string, tabId: string | null) => void;
         onDisconnect: () => void;
         onReconnectFailed: () => void;
+        onAttachmentSaved?: (tab: Tab, path: string) => void;
+        onAttachmentFailed?: (tab: Tab, message: string) => void;
     }
 ): ConnectionService {
     const textEncoder = new TextEncoder();
@@ -519,6 +526,12 @@ export function createConnectionService(
                             case 'zellij_size_unlock':
                                 setFixedTerminalGrid(tab, null);
                                 break;
+                            case 'attach_saved':
+                                callbacks.onAttachmentSaved?.(tab, String(msg.path ?? ''));
+                                break;
+                            case 'attach_failed':
+                                callbacks.onAttachmentFailed?.(tab, String(msg.message ?? 'paste failed'));
+                                break;
                             case 'resize_sync':
                                 // Server rejected our resize or is syncing dimensions
                                 // Resize local terminal to match session dimensions
@@ -622,6 +635,15 @@ export function createConnectionService(
                 return;
             }
             tab.ws.send(JSON.stringify({ type: 'resize', cols, rows }));
+        },
+
+        sendControl(tab: Tab, message: Record<string, unknown>): boolean {
+            const state = getTabState(tab.id);
+            if (state.state !== 'connected' || !tab.ws || tab.ws.readyState !== WebSocket.OPEN) {
+                return false;
+            }
+            tab.ws.send(JSON.stringify(message));
+            return true;
         },
 
         isConnected(tab: Tab): boolean {

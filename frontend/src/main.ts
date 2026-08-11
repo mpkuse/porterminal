@@ -16,7 +16,7 @@ import './styles/index.css';
 import { createEventBus } from '@/core/events';
 
 // Services
-import { createConfigService } from '@/services/ConfigService';
+import { createConfigService, apiFetch, requestApiToken, setApiToken } from '@/services/ConfigService';
 import { createConnectionService } from '@/services/ConnectionService';
 import { createManagementService } from '@/services/ManagementService';
 import { createTabService } from '@/services/TabService';
@@ -31,13 +31,15 @@ import { createSelectionHandler } from '@/gestures/SelectionHandler';
 import { createGestureRecognizer } from '@/gestures/GestureRecognizer';
 
 // Clipboard
-import { createClipboardManager } from '@/clipboard/ClipboardManager';
+import { createClipboardManager, encodePaste } from '@/clipboard/ClipboardManager';
+import { createAttachmentSender } from '@/clipboard/Attachments';
 
 // Terminal
 import { createResizeManager } from '@/terminal/ResizeManager';
 
 // UI
 import { createSelectionBar } from '@/ui/SelectionBar';
+import { createSelectionHint } from '@/ui/SelectionHint';
 import { createComposeInput } from '@/ui/ComposeInput';
 import { createDisconnectOverlay } from '@/ui/DisconnectOverlay';
 import { createAuthOverlay } from '@/ui/AuthOverlay';
@@ -282,8 +284,19 @@ async function init(): Promise<void> {
     // Create services
     const configService = createConfigService();
 
+    // The API is behind the same password as the terminal. Trade the saved
+    // password for a token before loading anything, or every call below comes
+    // back 401. With no saved password the load fails, the auth overlay takes
+    // over, and the page reloads once a token exists — see onAuthSuccess.
+    const savedPassword = getSavedPassword();
+    if (savedPassword) {
+        await requestApiToken(savedPassword);
+    }
+
     // Load configuration early so it's available for component initialization
     const config = await configService.load();
+    // Remembered so a successful login knows whether this attempt came up empty.
+    const configNeedsAuth = config.needsAuth === true;
 
     // Create UI components
     const connectionStatus = createConnectionStatus();
@@ -348,6 +361,7 @@ async function init(): Promise<void> {
             console.log('Authentication failed:', error, 'attempts remaining:', attemptsRemaining);
             clearPassword();
             currentPassword = null;
+            setApiToken(null);
             connectionService?.setAuthPassword(null);
             if (attemptsRemaining > 0) {
                 authOverlay.showError(error || `Invalid password. ${attemptsRemaining} attempts remaining.`);
@@ -362,6 +376,17 @@ async function init(): Promise<void> {
             if (currentPassword) {
                 savePassword(currentPassword);
                 connectionService?.setAuthPassword(currentPassword);
+                // The API needs its own token. If the config never loaded, the
+                // page was built without buttons or snippets, so start over now
+                // that there is a credential rather than patching the UI back
+                // together piece by piece.
+                // Skip if the token was already obtained before the config
+                // load; verifying a password costs a deliberate bcrypt delay.
+                if (!savedPassword) {
+                    void requestApiToken(currentPassword).then((token) => {
+                        if (token && configNeedsAuth) window.location.reload();
+                    });
+                }
             }
             authOverlay.hide();
         },
@@ -388,6 +413,21 @@ async function init(): Promise<void> {
             },
             onReconnectFailed: () => {
                 disconnectOverlay.show();
+            },
+            onAttachmentSaved: (tab, path) => {
+                if (!path) return;
+                // Type the path the server wrote it to. Quoted, because the
+                // directory or the generated name could contain a space and the
+                // shell would otherwise split it into two arguments.
+                const quoted = `'${path.replace(/'/g, `'\\''`)}' `;
+                connectionService.sendInput(
+                    tab,
+                    encodePaste(quoted, tab.term.modes.bracketedPasteMode),
+                );
+            },
+            onAttachmentFailed: (_tab, message) => {
+                showToast(document.body, 'selection-hint-toast',
+                    `Could not paste image: ${message}`, 'error');
             },
         }
     );
@@ -452,6 +492,69 @@ async function init(): Promise<void> {
         }
     };
 
+    // Images cannot travel down a terminal: the clipboard is on this device and
+    // the shell is on the server. They are shipped over the data plane, written
+    // to a file there, and the resulting path is typed in instead.
+    const attachments = createAttachmentSender({
+        send: (tab, message) => connectionService.sendControl(tab, message),
+        onTooLarge: (bytes) => showToast(
+            document.body,
+            'selection-hint-toast',
+            `Image is too large to paste (${Math.round(bytes / (1024 * 1024))} MB)`,
+            'error',
+        ),
+        onError: (message) => showToast(
+            document.body, 'selection-hint-toast', `Could not paste image: ${message}`, 'error'),
+    });
+
+    // Attach button: opens the system picker, which on a phone offers the
+    // gallery, the camera and the file manager. This is the only way to get a
+    // screenshot off a phone and into the shell — mobile browsers do not put
+    // images on the clipboard where a page can reach them, so the paste route
+    // above is desktop-only in practice.
+    const attachInput = document.getElementById('attach-input') as HTMLInputElement | null;
+    const attachButton = document.getElementById('btn-attach');
+    if (attachInput && attachButton) {
+        setupTapButton('btn-attach', () => attachInput.click());
+        attachInput.addEventListener('change', () => {
+            const file = attachInput.files?.[0];
+            const tab = tabService.activeTab;
+            if (file && tab) attachments.sendFile(tab, file);
+            // Clear it so choosing the same file twice fires change again.
+            attachInput.value = '';
+        });
+    }
+
+    document.addEventListener('paste', (event: ClipboardEvent) => {
+        const tab = tabService.activeTab;
+        if (!tab) return;
+        if (attachments.trySendImage(tab, event.clipboardData)) {
+            // Stop xterm pasting the image's filename as text alongside it.
+            event.preventDefault();
+            event.stopPropagation();
+        }
+    }, { capture: true });
+
+    /**
+     * Send the clipboard to the active terminal as a paste.
+     *
+     * The single route for every paste button. Both of them used to build the
+     * payload themselves and only one wrapped it in bracketed-paste markers, so
+     * the toolbar button — the only way to paste on a phone — turned every
+     * newline into Enter. Returns whether anything was sent.
+     */
+    const pasteClipboardIntoTerminal = async (): Promise<boolean> => {
+        const tab = tabService.activeTab;
+        if (!tab) return false;
+        const text = await clipboardManager.paste();
+        if (!text) return false;
+        connectionService.sendInput(
+            tab,
+            encodePaste(text, tab.term.modes.bracketedPasteMode),
+        );
+        return true;
+    };
+
     // Create input handler
     const inputHandler = createInputHandler(
         keyMapper,
@@ -471,15 +574,7 @@ async function init(): Promise<void> {
             if (tab) tab.term.clearSelection();
         },
         paste: async () => {
-            const tab = tabService.activeTab;
-            if (!tab) return;
-            const text = await clipboardManager.paste();
-            if (!text) return;
-            // Respect bracketed-paste mode so apps treat it as pasted, not typed.
-            const data = tab.term.modes.bracketedPasteMode
-                ? `\x1b[200~${text}\x1b[201~`
-                : text;
-            connectionService.sendInput(tab, data);
+            await pasteClipboardIntoTerminal();
             focusTerminalIfNotComposing();
         },
         clear: () => {
@@ -544,6 +639,33 @@ async function init(): Promise<void> {
 
     // Setup UI components
     selectionBar.setup();
+
+    // Ctrl+Shift+C / Ctrl+Shift+V — what every terminal uses, and what this app
+    // had no binding for at all. Ctrl+Shift+C in particular was listed as a key
+    // to hand to the browser, so it opened the DevTools element picker and
+    // never copied. Both are claimed only when they have something to do, so
+    // the DevTools shortcuts still work the rest of the time.
+    document.addEventListener('keydown', (event: KeyboardEvent) => {
+        if (!event.ctrlKey || !event.shiftKey || event.altKey || event.metaKey) return;
+        const key = event.key.toLowerCase();
+
+        if (key === 'c') {
+            const selection = tabService.activeTab?.term.getSelection() ?? '';
+            if (!selection) return;
+            event.preventDefault();
+            event.stopPropagation();
+            clipboardManager.copy(selection, 'ctrl-shift-c');
+            selectionBar.hide();
+            return;
+        }
+
+        if (key === 'v') {
+            if (!tabService.activeTab) return;
+            event.preventDefault();
+            event.stopPropagation();
+            void pasteClipboardIntoTerminal();
+        }
+    }, { capture: true });
 
     // Test hook, gated behind ?e2e — lets Playwright drive the active terminal
     // deterministically (the WebGL renderer exposes no per-cell DOM to target).
@@ -716,13 +838,8 @@ async function init(): Promise<void> {
 
     // Setup paste button
     setupPasteButton(async () => {
-        const text = await clipboardManager.paste();
-        if (text) {
-            const tab = tabService.activeTab;
-            if (tab) {
-                connectionService.sendInput(tab, text);
-                if (navigator.vibrate) navigator.vibrate(30);
-            }
+        if (await pasteClipboardIntoTerminal()) {
+            if (navigator.vibrate) navigator.vibrate(30);
         }
         tabService.focusTerminal();
     });
@@ -767,6 +884,9 @@ async function init(): Promise<void> {
     const terminalContainer = document.getElementById('terminal-container');
     if (terminalContainer) {
         gestureRecognizer.attach(terminalContainer);
+        // Explain, once, why a drag selects nothing while Zellij owns the mouse.
+        createSelectionHint(() => tabService.activeTab?.term ?? null)
+            .attach(terminalContainer);
 
         // Use ResizeObserver to detect container size changes and refit terminal
         // This handles: compose toggle, visual viewport changes, window resize, etc.
@@ -1146,7 +1266,7 @@ function setupShutdownButton(disconnectOverlay: ReturnType<typeof createDisconne
 
         if (confirm('Shutdown server and tunnel?\n\nThis will terminate all sessions.')) {
             try {
-                const response = await fetch('/api/shutdown', { method: 'POST' });
+                const response = await apiFetch('/api/shutdown', { method: 'POST' });
                 if (response.ok) {
                     disconnectOverlay.setText('Server Shutdown');
                     disconnectOverlay.show();
@@ -1182,6 +1302,9 @@ function setupSnippetsButton(openSnippets: () => void): void {
     setupTapButton('btn-snippets', openSnippets);
 }
 
+/** How long the pointer must rest at the top edge before the toolbar slides in. */
+const TOOLBAR_REVEAL_DWELL_MS = 260;
+
 function setupDesktopToolbarAutohide(): void {
     const app = document.getElementById('app');
     const hoverZone = document.getElementById('top-hover-zone');
@@ -1201,10 +1324,17 @@ function setupDesktopToolbarAutohide(): void {
         app.classList.toggle('desktop-toolbar-revealed', revealed);
     };
 
+    // The hover strip cannot receive pointer events — it lies over the
+    // terminal's first row, and Zellij's tab bar has to stay clickable there —
+    // so reveal is decided by where the pointer is, not by what it is over.
+    const hoverZoneHeight = (): number => hoverZone.getBoundingClientRect().height || 10;
+    let pointerY = Number.POSITIVE_INFINITY;
+    const pointerInRevealZone = (): boolean => pointerY <= hoverZoneHeight();
+
     const scheduleHide = (): void => {
         if (revealTimer) clearTimeout(revealTimer);
         revealTimer = setTimeout(() => {
-            if (!topBar.matches(':hover') && !hoverZone.matches(':hover')) {
+            if (!topBar.matches(':hover') && !pointerInRevealZone()) {
                 setRevealed(false);
             }
         }, 900);
@@ -1237,8 +1367,38 @@ function setupDesktopToolbarAutohide(): void {
         }
     });
 
-    hoverZone.addEventListener('mouseenter', () => setRevealed(true));
-    hoverZone.addEventListener('mouseleave', scheduleHide);
+    // Reveal on a deliberate pause at the top edge, not on merely passing
+    // through. The bar covers the terminal's first row once shown, and that row
+    // is Zellij's tab bar — revealing instantly meant the bar slid over the tab
+    // between the pointer arriving and the click landing, so the tab could
+    // never be clicked. A short dwell separates "I want the toolbar" from "I am
+    // clicking something up here".
+    let dwellTimer: ReturnType<typeof setTimeout> | null = null;
+    const cancelDwell = (): void => {
+        if (dwellTimer) clearTimeout(dwellTimer);
+        dwellTimer = null;
+    };
+
+    document.addEventListener('mousemove', (event: MouseEvent) => {
+        const wasInZone = pointerInRevealZone();
+        pointerY = event.clientY;
+        const isInZone = pointerInRevealZone();
+        if (isInZone && !wasInZone) {
+            cancelDwell();
+            dwellTimer = setTimeout(() => {
+                dwellTimer = null;
+                if (pointerInRevealZone()) setRevealed(true);
+            }, TOOLBAR_REVEAL_DWELL_MS);
+        } else if (!isInZone && wasInZone) {
+            cancelDwell();
+            scheduleHide();
+        }
+    }, { passive: true });
+
+    // A click at the top edge is aimed at the terminal, not at the toolbar.
+    document.addEventListener('mousedown', () => {
+        if (pointerInRevealZone()) cancelDwell();
+    }, { passive: true, capture: true });
     topBar.addEventListener('mouseenter', () => setRevealed(true));
     topBar.addEventListener('mouseleave', scheduleHide);
 

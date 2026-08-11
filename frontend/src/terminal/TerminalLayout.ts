@@ -502,13 +502,12 @@ export function stepFixedTerminalZoom(tab: Tab, factor: number): number {
     );
     if (next === previous) return previous;
 
-    const context = getFixedGridZoomContext(tab);
-    if (context) {
-        tab.fixedGridPanX =
-            context.panX + context.cursorFracX * context.baseWidth * (previous - next);
-        tab.fixedGridPanY =
-            context.panY + context.cursorFracY * context.baseHeight * (previous - next);
-    }
+    // Keep the current pan and let clampPan bound it, which holds the top-left
+    // of the grid in place as the content grows. A pinch anchors on the cursor
+    // instead, but that is wrong for a button: the cursor usually sits near the
+    // bottom, so zooming towards it scrolls Zellij's tab bar — row 0, and the
+    // only thing showing which tab you are on — straight off the top of the
+    // screen. Pressing A+ should not hide it.
     tab.fixedGridZoom = next;
     applyCrispScale(tab);
     return next;

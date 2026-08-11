@@ -2,10 +2,22 @@
 
 import signal
 import socket
+import sys
 from pathlib import Path
+
+import pytest
 
 from porterminal.domain import TerminalDimensions
 from porterminal.infrastructure.zellij import NativeZellijClientDetector
+
+# The detector reads procfs and Unix socket state and deliberately answers
+# "nothing found" anywhere else — see the guards in zellij.py. Tests that assert
+# it *finds* something therefore only mean anything on Linux; run elsewhere they
+# fail for the one reason the code is explicitly designed to produce.
+requires_linux = pytest.mark.skipif(
+    not sys.platform.startswith("linux"),
+    reason="Zellij client detection is implemented for Linux only",
+)
 
 
 def _add_process(
@@ -17,9 +29,7 @@ def _add_process(
     process_dir = proc_root / str(pid)
     process_dir.mkdir()
     (process_dir / "cmdline").write_bytes(b"\0".join(arg.encode() for arg in arguments) + b"\0")
-    (process_dir / "stat").write_text(
-        f"{pid} ({Path(arguments[0]).name}) S {parent_pid} 0 0 0 0\n"
-    )
+    (process_dir / "stat").write_text(f"{pid} ({Path(arguments[0]).name}) S {parent_pid} 0 0 0 0\n")
 
 
 SESSION_SOCKET = "/run/user/1000/zellij/contract_version_1/work"
@@ -72,6 +82,7 @@ def _socket_pair(
     ]
 
 
+@requires_linux
 def test_native_client_sizes_exclude_porterminal_owned_clients(tmp_path, monkeypatch):
     """Only clients we do not own may cap the shared grid.
 
@@ -136,6 +147,7 @@ def test_no_native_client_leaves_sizing_to_the_browser(tmp_path, monkeypatch):
     assert detector.native_client_sizes("work") == []
 
 
+@requires_linux
 def test_detach_signals_only_the_client_under_that_pty(tmp_path, monkeypatch):
     proc_root = tmp_path / "proc"
     proc_root.mkdir()
@@ -199,15 +211,14 @@ def test_one_refresh_serves_every_query_in_the_snapshot_window(tmp_path, monkeyp
     assert scans == [1]
 
 
+@requires_linux
 def test_zero_ttl_disables_the_snapshot_cache(tmp_path, monkeypatch):
     """Tests that mutate /proc between queries need the cache out of the way."""
     proc_root = tmp_path / "proc"
     proc_root.mkdir()
     _add_process(proc_root, 300, 1, ["bash"])
 
-    detector = NativeZellijClientDetector(
-        proc_root=proc_root, server_pid=100, snapshot_ttl=0
-    )
+    detector = NativeZellijClientDetector(proc_root=proc_root, server_pid=100, snapshot_ttl=0)
     scans = _count_process_scans(detector, monkeypatch)
 
     for _ in range(3):
@@ -251,9 +262,7 @@ def test_refresh_skips_every_scan_when_no_zellij_session_exists(tmp_path, monkey
 
     empty = tmp_path / "sockets"
     empty.mkdir()
-    detector = NativeZellijClientDetector(
-        proc_root=proc_root, server_pid=100, socket_dirs=[empty]
-    )
+    detector = NativeZellijClientDetector(proc_root=proc_root, server_pid=100, socket_dirs=[empty])
     scans = _count_process_scans(detector, monkeypatch)
 
     detector.refresh()

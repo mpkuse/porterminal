@@ -2,6 +2,7 @@
 """Attach a PERSISTENT native zellij client (NOT under Porterminal) to a session
 at a fixed winsize, to stand in for a laptop's GNOME Terminal. Writes its pid to
 argv[4] and stays attached, draining output, until killed."""
+
 import fcntl
 import os
 import pty

@@ -15,6 +15,7 @@ from porterminal.domain.ports import SessionRepository, TabRepository
 
 if TYPE_CHECKING:
     from porterminal.infrastructure.config import ConfigService
+    from porterminal.infrastructure.paste_store import AttachmentStore
     from porterminal.infrastructure.registry import UserConnectionRegistry
 
 
@@ -41,6 +42,9 @@ class Container:
 
     # Config service for runtime settings
     config_service: "ConfigService"
+
+    # Where pasted and attached files are written
+    attachment_store: "AttachmentStore"
 
     # Factories
     pty_factory: Callable[[ShellCommand, TerminalDimensions, dict[str, str], str | None], PTYPort]

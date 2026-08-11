@@ -1,5 +1,6 @@
 """Composition root - the ONLY place where dependencies are wired."""
 
+import os
 from collections.abc import Callable
 from pathlib import Path
 
@@ -21,6 +22,7 @@ from porterminal.domain import (
     TerminalDimensions,
 )
 from porterminal.infrastructure.config import ConfigService, ShellDetector
+from porterminal.infrastructure.paste_store import AttachmentStore
 from porterminal.infrastructure.registry import UserConnectionRegistry
 from porterminal.infrastructure.repositories import InMemorySessionRepository, InMemoryTabRepository
 from porterminal.infrastructure.zellij import NativeZellijClientDetector
@@ -206,12 +208,21 @@ def create_container(
     )
 
     zellij_detector = NativeZellijClientDetector()
+    # Pasted images are written under the user's cache directory, honouring
+    # XDG_CACHE_HOME. Overridable so a deployment can put them elsewhere.
+    paste_dir = os.environ.get("PORTERMINAL_PASTE_DIR") or os.path.join(
+        os.environ.get("XDG_CACHE_HOME") or os.path.join(Path.home(), ".cache"),
+        "porterminal",
+        "pastes",
+    )
+    attachment_store = AttachmentStore(paste_dir)
     terminal_service = TerminalService(
         zellij_client_running_provider=zellij_detector.has_descendant_client,
         zellij_native_sizes_provider=zellij_detector.native_client_sizes,
         zellij_session_under_pty_provider=zellij_detector.zellij_session_under_pty,
         zellij_snapshot_refresher=zellij_detector.refresh,
         zellij_detach_provider=zellij_detector.detach_client,
+        attachment_store=attachment_store,
     )
 
     # Create a shell provider closure for ManagementService
@@ -239,6 +250,7 @@ def create_container(
         tab_repository=tab_repository,
         connection_registry=connection_registry,
         config_service=config_service,
+        attachment_store=attachment_store,
         pty_factory=pty_factory,
         available_shells=shells,
         default_shell_id=default_shell_id,

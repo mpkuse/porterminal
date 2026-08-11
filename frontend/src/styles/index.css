@@ -1696,6 +1696,11 @@ html, body {
         right: 0;
         height: 10px;
         z-index: 29;
+        /* Must not swallow clicks. When the bar is hidden the terminal starts at
+         * y=0, so this strip sits directly over its first row — which is where
+         * Zellij draws its tab bar. Catching the pointer here made those tabs
+         * unclickable. Reveal is driven by pointer position instead (main.ts). */
+        pointer-events: none;
     }
 
     #top-bar {
@@ -2481,5 +2486,67 @@ html, body {
     *, *::before, *::after {
         animation-duration: 0.01ms !important;
         transition-duration: 0.01ms !important;
+    }
+}
+
+/* Hint shown when a drag is swallowed by an app that owns the mouse. */
+.selection-hint-toast {
+    position: fixed;
+    bottom: 72px;
+    left: 50%;
+    transform: translateX(-50%);
+    max-width: min(92vw, 420px);
+    padding: 8px 16px;
+    background: #1a1a1a;
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius-md);
+    color: var(--text-high);
+    font-size: 12px;
+    text-align: center;
+    box-shadow: var(--shadow-elevated);
+    z-index: 10001;
+    animation: toastAppear 0.2s ease-out;
+    pointer-events: none;
+}
+
+/* Finger-sized toolbar keys on touch devices.
+ *
+ * --row-height is 30px, which is fine for the desktop top bar under a mouse but
+ * well under the ~44px minimum touch target both Apple and Material recommend —
+ * the keys were hard to hit. Only the height grows: the rows already just fit
+ * twelve keys across a 390px phone, and widening them would push the last keys
+ * into a horizontal scroll. Scoped to coarse pointers, and applied to the
+ * toolbar rather than to --row-height itself, which the top bar and tab bar
+ * share. */
+@media (pointer: coarse), (max-width: 767px) {
+    :root {
+        --touch-row-height: 44px;
+    }
+
+    /* Twelve keys cannot be 44px wide on a 390px phone — that is 528px of key
+     * across a screen that has 390. Something has to give, and the options were
+     * a horizontal scroll (a key you cannot see is worse than a small one) or
+     * more lines. Lines win: every key stays visible and reachable.
+     *
+     * Keys grow to share the width evenly and never shrink below the minimum
+     * target, so a row holds as many as fit and wraps the rest underneath. */
+    #toolbar .toolbar-row {
+        height: auto;
+        min-height: var(--touch-row-height);
+        flex-wrap: wrap;
+        overflow-x: visible;
+    }
+
+    #toolbar .tool-btn {
+        height: var(--touch-row-height);
+        min-width: var(--touch-row-height);
+        /* Never below the touch minimum, and allowed to share out a line's
+         * leftover space so the row does not end in a gap — but capped, because
+         * uncapped growth made a single key on a short line three times the
+         * width of its neighbours. */
+        flex: 1 1 auto;
+        max-width: 96px;
+        font-size: 14px;
+        padding: 0 6px;
     }
 }
