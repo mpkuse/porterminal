@@ -32,6 +32,7 @@ import { createGestureRecognizer } from '@/gestures/GestureRecognizer';
 
 // Clipboard
 import { createClipboardManager, encodePaste } from '@/clipboard/ClipboardManager';
+import { createImagePasteSender } from '@/clipboard/ImagePaste';
 
 // Terminal
 import { createResizeManager } from '@/terminal/ResizeManager';
@@ -390,6 +391,21 @@ async function init(): Promise<void> {
             onReconnectFailed: () => {
                 disconnectOverlay.show();
             },
+            onImagePasted: (tab, path) => {
+                if (!path) return;
+                // Type the path the server wrote it to. Quoted, because the
+                // directory or the generated name could contain a space and the
+                // shell would otherwise split it into two arguments.
+                const quoted = `'${path.replace(/'/g, `'\\''`)}' `;
+                connectionService.sendInput(
+                    tab,
+                    encodePaste(quoted, tab.term.modes.bracketedPasteMode),
+                );
+            },
+            onImagePasteFailed: (_tab, message) => {
+                showToast(document.body, 'selection-hint-toast',
+                    `Could not paste image: ${message}`, 'error');
+            },
         }
     );
 
@@ -452,6 +468,31 @@ async function init(): Promise<void> {
             tabService.focusTerminal();
         }
     };
+
+    // Images cannot travel down a terminal: the clipboard is on this device and
+    // the shell is on the server. They are shipped over the data plane, written
+    // to a file there, and the resulting path is typed in instead.
+    const imagePaste = createImagePasteSender({
+        send: (tab, message) => connectionService.sendControl(tab, message),
+        onTooLarge: (bytes) => showToast(
+            document.body,
+            'selection-hint-toast',
+            `Image is too large to paste (${Math.round(bytes / (1024 * 1024))} MB)`,
+            'error',
+        ),
+        onError: (message) => showToast(
+            document.body, 'selection-hint-toast', `Could not paste image: ${message}`, 'error'),
+    });
+
+    document.addEventListener('paste', (event: ClipboardEvent) => {
+        const tab = tabService.activeTab;
+        if (!tab) return;
+        if (imagePaste.trySendImage(tab, event.clipboardData)) {
+            // Stop xterm pasting the image's filename as text alongside it.
+            event.preventDefault();
+            event.stopPropagation();
+        }
+    }, { capture: true });
 
     /**
      * Send the clipboard to the active terminal as a paste.

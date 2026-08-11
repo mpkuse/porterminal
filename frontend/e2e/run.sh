@@ -47,6 +47,8 @@ fi
 # --- start server ------------------------------------------------------------
 kill_port
 echo "starting server on 127.0.0.1:${PORT}..."
+export PORTERMINAL_PASTE_DIR="$E2E_DIR/.pastes"
+rm -rf "$PORTERMINAL_PASTE_DIR"
 ( cd "$REPO_ROOT" && PORTERMINAL_CONFIG_PATH="$CONFIG" uv run ptn --no-tunnel ) \
     > "$E2E_DIR/.server.log" 2>&1 &
 
@@ -78,7 +80,9 @@ echo
 node copy.e2e.mjs; copy_rc=$?
 echo
 node mobile-copy-paste.e2e.mjs; mobile_rc=$?
+echo
+node image-paste.e2e.mjs; image_rc=$?
 set -e
 [ "$touch_rc" -eq 0 ] && [ "$dex_rc" -eq 0 ] && [ "$fit_rc" -eq 0 ] \
     && [ "$paste_rc" -eq 0 ] && [ "$hint_rc" -eq 0 ] && [ "$toprow_rc" -eq 0 ] \
-    && [ "$copy_rc" -eq 0 ] && [ "$mobile_rc" -eq 0 ]
+    && [ "$copy_rc" -eq 0 ] && [ "$mobile_rc" -eq 0 ] && [ "$image_rc" -eq 0 ]
