@@ -2508,3 +2508,32 @@ html, body {
     animation: toastAppear 0.2s ease-out;
     pointer-events: none;
 }
+
+/* Finger-sized toolbar keys on touch devices.
+ *
+ * --row-height is 30px, which is fine for the desktop top bar under a mouse but
+ * well under the ~44px minimum touch target both Apple and Material recommend —
+ * the keys were hard to hit. Only the height grows: the rows already just fit
+ * twelve keys across a 390px phone, and widening them would push the last keys
+ * into a horizontal scroll. Scoped to coarse pointers, and applied to the
+ * toolbar rather than to --row-height itself, which the top bar and tab bar
+ * share. */
+@media (pointer: coarse), (max-width: 767px) {
+    :root {
+        --touch-row-height: 44px;
+    }
+
+    #toolbar .toolbar-row {
+        height: var(--touch-row-height);
+        min-height: var(--touch-row-height);
+    }
+
+    #toolbar .tool-btn {
+        height: var(--touch-row-height);
+        font-size: 14px;
+        /* Tighter than the desktop 10px. The larger text would otherwise push
+         * the last keys of the second row into a horizontal scroll, and a key
+         * you have to scroll to find is worse than a slightly narrow one. */
+        padding: 0 6px;
+    }
+}
