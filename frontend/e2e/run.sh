@@ -76,7 +76,9 @@ echo
 node toprow-clickable.e2e.mjs; toprow_rc=$?
 echo
 node copy.e2e.mjs; copy_rc=$?
+echo
+node mobile-copy-paste.e2e.mjs; mobile_rc=$?
 set -e
 [ "$touch_rc" -eq 0 ] && [ "$dex_rc" -eq 0 ] && [ "$fit_rc" -eq 0 ] \
     && [ "$paste_rc" -eq 0 ] && [ "$hint_rc" -eq 0 ] && [ "$toprow_rc" -eq 0 ] \
-    && [ "$copy_rc" -eq 0 ]
+    && [ "$copy_rc" -eq 0 ] && [ "$mobile_rc" -eq 0 ]
