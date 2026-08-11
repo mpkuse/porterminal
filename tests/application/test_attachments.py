@@ -8,6 +8,8 @@ rather than the happy path.
 
 import base64
 import threading
+from types import SimpleNamespace
+from unittest import mock
 
 import pytest
 
@@ -16,6 +18,11 @@ from porterminal.application.services.terminal_service import MAX_ATTACHMENT_BYT
 from porterminal.infrastructure.paste_store import AttachmentStore
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"pretend this is pixel data"
+
+
+async def _noop(*args, **kwargs):
+    """Stand-in for the async lifecycle hooks the lifespan calls."""
+    return None
 
 
 class RecordingConnection:
@@ -255,3 +262,37 @@ async def test_the_file_write_happens_off_the_event_loop(service, sample_session
 
     assert connection.replies("attach_saved")
     assert write_thread and write_thread[0] != loop_thread
+
+
+async def test_attachments_are_cleared_when_the_server_stops(tmp_path):
+    """Shutting down must not leave someone's screenshots on disk.
+
+    Exercises the app's real lifespan rather than calling clear() directly:
+    the method existed and was documented as running at shutdown for a while
+    before anything actually called it.
+    """
+    from porterminal.app import lifespan
+
+    store = AttachmentStore(tmp_path / "pastes")
+    kept = store.save(PNG)
+    assert kept.exists()
+
+    app = SimpleNamespace(state=SimpleNamespace())
+    container = SimpleNamespace(
+        session_service=SimpleNamespace(
+            start=_noop, stop=_noop,
+            set_on_session_destroyed=lambda *_: None,
+        ),
+        tab_service=SimpleNamespace(close_tabs_for_session=lambda *_: []),
+        terminal_service=SimpleNamespace(set_on_session_exited=lambda *_: None),
+        connection_registry=SimpleNamespace(broadcast=_noop),
+        attachment_store=store,
+        password_hash=None,
+    )
+
+    with mock.patch("porterminal.app.create_container", return_value=container):
+        async with lifespan(app):
+            assert kept.exists()
+
+    assert not kept.exists()
+    assert list((tmp_path / "pastes").iterdir()) == []

@@ -57,6 +57,45 @@ dev_stack porterminal clean
 password, snippets, and state, and publishes the app on the tailnet at
 `https://<tailnet-host>/`. Pass `--tailscale-no-serve` to keep an instance localhost-only.
 
+### Copy, paste and attachments
+
+Text pasted through any route — Ctrl+V, Ctrl+Shift+V, the toolbar key, or the
+Paste button on the selection bar — arrives as a *paste* rather than as typing.
+Multi-line text therefore lands in a CLI such as Claude Code or codex as one
+block instead of submitting on the first newline.
+
+| | Desktop | Phone |
+| --- | --- | --- |
+| Select | drag, or **Shift+drag** while Zellij is attached | long-press |
+| Copy | Ctrl+Shift+C, Ctrl+Insert, or the Copy button | Copy button |
+| Paste | Ctrl+V, Ctrl+Shift+V, or either paste button | toolbar `⎘` |
+| Send an image or file | paste it | toolbar `📎` |
+
+**Selecting under Zellij needs Shift.** Zellij turns on mouse tracking, so a
+plain drag is forwarded to it — that is what makes pane resizing and Zellij's
+own copy mode work. Holding Shift takes the selection instead. A one-time hint
+says so the first time a drag comes up empty. On a phone there is no Shift and
+none is needed: long-press selects regardless.
+
+**Images and files.** The clipboard belongs to the device running the browser,
+so an image on it is not reachable by anything on the server. Pasting one (or
+picking one with `📎`) copies it across, writes it to a file here, and types
+that path into the terminal. Claude Code and codex both recognise the path and
+attach it as a real image.
+
+A pasted image must prove from its leading bytes that it is an image. A file
+picked with `📎` is one you chose deliberately, so its type is not
+second-guessed and documents come through as well; only its extension is kept,
+and the server always names the file itself.
+
+Attachments are written to `$XDG_CACHE_HOME/porterminal/pastes`, owner-only.
+Set `PORTERMINAL_PASTE_DIR` to put them elsewhere. The fifty most recent are
+kept, anything over a day old is dropped, and the lot is deleted when the
+server stops — so a path from a previous session will not still resolve.
+
+`📎` is desktop-capable but exists mainly for phones, where browsers do not put
+images on a clipboard a page can read.
+
 The upstream project README continues below and still explains the original project well.
 
 <p align="center">

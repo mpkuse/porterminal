@@ -250,6 +250,7 @@ def create_container(
         tab_repository=tab_repository,
         connection_registry=connection_registry,
         config_service=config_service,
+        attachment_store=attachment_store,
         pty_factory=pty_factory,
         available_shells=shells,
         default_shell_id=default_shell_id,

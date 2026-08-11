@@ -163,6 +163,13 @@ async def lifespan(app: FastAPI):
 
     # Shutdown
     await container.session_service.stop()
+    # Pasted and attached files are copies of whatever was on someone's
+    # clipboard or camera roll; there is no reason to leave them lying around
+    # once the server that received them is gone.
+    try:
+        await asyncio.to_thread(container.attachment_store.clear)
+    except Exception:
+        logger.exception("Could not clear attachments on shutdown")
     logger.info("Porterminal server stopped")
 
 
