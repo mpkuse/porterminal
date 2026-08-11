@@ -97,6 +97,9 @@ export interface AppConfig {
     update_available?: boolean;
     latest_version?: string | null;
     upgrade_command?: string | null;
+    /** Set when the config could not be read because no API token was held
+     * yet. The app runs on defaults until a password is supplied. */
+    needsAuth?: boolean;
     // Settings
     password_protected?: boolean;
     notify_on_startup?: boolean;

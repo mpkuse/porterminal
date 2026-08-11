@@ -19,6 +19,7 @@ from . import __version__
 from .composition import create_container
 from .container import Container
 from .domain import UserId
+from .infrastructure.api_auth import TOKEN_HEADER, ApiTokenStore, path_requires_token
 from .infrastructure.auth import authenticate_connection, validate_auth_message
 from .infrastructure.web import FastAPIWebSocketAdapter
 from .logging_setup import setup_logging_from_env
@@ -120,6 +121,8 @@ async def lifespan(app: FastAPI):
         compose_mode_override=compose_mode_override,
     )
     app.state.container = container
+    # Guards the HTTP API with the same password that guards the sockets.
+    app.state.api_tokens = ApiTokenStore(container.password_hash)
 
     # Wire up cascade: when session is destroyed, close associated tabs and broadcast
     async def on_session_destroyed(session_id, user_id):
@@ -187,6 +190,49 @@ def create_app() -> FastAPI:
     # load; over a tunnel that difference is the bulk of the startup wait.
     # WebSocket traffic is untouched — this middleware only sees HTTP responses.
     app.add_middleware(GZipMiddleware, minimum_size=1024)
+
+    @app.middleware("http")
+    async def require_api_token(
+        request: Request, call_next: RequestResponseEndpoint
+    ) -> Response:
+        """Refuse API calls that do not carry a valid token.
+
+        Only applies when a password is configured; an instance running without
+        one stays open, which is the point of running without one.
+        """
+        tokens: ApiTokenStore | None = getattr(app.state, "api_tokens", None)
+        if (
+            tokens is not None
+            and tokens.required
+            and path_requires_token(request.url.path)
+            and not tokens.accepts(request.headers.get(TOKEN_HEADER))
+        ):
+            logger.warning(
+                "Rejected unauthenticated API request path=%s client=%s",
+                request.url.path,
+                getattr(request.client, "host", None),
+            )
+            return JSONResponse({"error": "authentication required"}, status_code=401)
+        return await call_next(request)
+
+    @app.post("/api/auth")
+    async def exchange_password_for_token(request: Request):
+        """Trade the password for a token used by the rest of the API."""
+        tokens: ApiTokenStore = app.state.api_tokens
+        if not tokens.required:
+            return {"token": None, "required": False}
+        try:
+            body = await request.json()
+        except Exception:
+            return JSONResponse({"error": "Invalid JSON"}, status_code=400)
+        password = body.get("password")
+        if not isinstance(password, str) or not password:
+            return JSONResponse({"error": "password required"}, status_code=400)
+
+        token = await tokens.issue(password)
+        if token is None:
+            return JSONResponse({"error": "invalid password"}, status_code=401)
+        return {"token": token, "required": True}
 
     @app.middleware("http")
     async def no_cache_static_assets(

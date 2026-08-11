@@ -65,10 +65,50 @@ export interface ConfigService {
     setRequirePassword(require: boolean): Promise<PasswordResult>;
 }
 
+
+/**
+ * The API is behind the same password as the terminal itself, presented as a
+ * token in a custom header. A custom header is also what keeps a page on
+ * another origin from calling these endpoints on your behalf: it cannot set one
+ * without a preflight the server declines, where a cookie would just be sent.
+ *
+ * Held in memory deliberately. Persisting it would leave a working credential
+ * on disk after the tab closed, and it is cheap to ask for another.
+ */
+let apiToken: string | null = null;
+
+export function setApiToken(token: string | null): void {
+    apiToken = token;
+}
+
+/** Trade the password for a token. Null means the password was refused. */
+export async function requestApiToken(password: string): Promise<string | null> {
+    try {
+        const response = await fetch('/api/auth', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ password }),
+        });
+        if (!response.ok) return null;
+        const data = await response.json();
+        apiToken = data.token ?? null;
+        return apiToken;
+    } catch {
+        return null;
+    }
+}
+
+/** fetch() with the token attached. Every /api call must go through this. */
+export async function apiFetch(url: string, options: RequestInit = {}): Promise<Response> {
+    const headers = new Headers(options.headers ?? {});
+    if (apiToken) headers.set('X-Porterminal-Token', apiToken);
+    return fetch(url, { ...options, headers });
+}
+
 /** Helper for button API requests */
 async function buttonRequest(url: string, options: RequestInit): Promise<ButtonResult> {
     try {
-        const response = await fetch(url, options);
+        const response = await apiFetch(url, options);
         const data = await response.json();
         if (!response.ok) {
             return { success: false, error: data.error };
@@ -86,7 +126,17 @@ export function createConfigService(): ConfigService {
     return {
         async load(): Promise<AppConfig> {
             try {
-                const response = await fetch('/api/config');
+                const response = await apiFetch('/api/config');
+                if (response.status === 401) {
+                    // Expected on a password-protected server before anyone has
+                    // logged in. Run on defaults; the auth overlay takes it from
+                    // here and the page reloads once a token exists.
+                    return {
+                        shells: [{ id: 'default', name: 'Shell' }],
+                        default_shell: 'default',
+                        needsAuth: true,
+                    };
+                }
                 if (!response.ok) {
                     throw new Error(`Config fetch failed: ${response.status}`);
                 }
@@ -103,7 +153,7 @@ export function createConfigService(): ConfigService {
 
         async updateSettings(settings: SettingsUpdate): Promise<SettingsUpdateResult> {
             try {
-                const response = await fetch('/api/settings', {
+                const response = await apiFetch('/api/settings', {
                     method: 'POST',
                     headers: {
                         'Content-Type': 'application/json',
@@ -152,7 +202,7 @@ export function createConfigService(): ConfigService {
 
         async getPasswordStatus(): Promise<PasswordStatus> {
             try {
-                const response = await fetch('/api/password');
+                const response = await apiFetch('/api/password');
                 if (!response.ok) {
                     return { password_saved: false, require_password: false, currently_protected: false };
                 }
@@ -164,7 +214,7 @@ export function createConfigService(): ConfigService {
 
         async setPassword(password: string): Promise<PasswordResult> {
             try {
-                const response = await fetch('/api/password', {
+                const response = await apiFetch('/api/password', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ password }),
@@ -190,7 +240,7 @@ export function createConfigService(): ConfigService {
 
         async clearPassword(): Promise<PasswordResult> {
             try {
-                const response = await fetch('/api/password', { method: 'DELETE' });
+                const response = await apiFetch('/api/password', { method: 'DELETE' });
                 const data = await response.json();
                 if (!response.ok) {
                     return { success: false, requires_restart: false, error: data.error };
@@ -212,7 +262,7 @@ export function createConfigService(): ConfigService {
 
         async setRequirePassword(require: boolean): Promise<PasswordResult> {
             try {
-                const response = await fetch('/api/password/require', {
+                const response = await apiFetch('/api/password/require', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ require }),

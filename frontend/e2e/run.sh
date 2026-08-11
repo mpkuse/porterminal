@@ -84,7 +84,35 @@ echo
 node attach.e2e.mjs; image_rc=$?
 echo
 node mobile-attach.e2e.mjs; mattach_rc=$?
+
+# The API guard only exists when a password is set, so it needs its own
+# instance: the throwaway config above deliberately has none.
+echo
+SEC_PORT=9457
+SEC_DIR="$E2E_DIR/.secure"
+rm -rf "$SEC_DIR"; mkdir -p "$SEC_DIR"
+SEC_HASH="$(cd "$REPO_ROOT" && uv run python -c \
+    'import bcrypt;print(bcrypt.hashpw(b"supersecret123", bcrypt.gensalt()).decode())')"
+cat > "$SEC_DIR/ptn.yaml" <<YAML
+server:
+  host: 127.0.0.1
+  port: ${SEC_PORT}
+security:
+  require_password: true
+  password_hash: "${SEC_HASH}"
+YAML
+echo '{"snippets": []}' > "$SEC_DIR/snippets.json"
+( cd "$REPO_ROOT" && PORTERMINAL_CONFIG_PATH="$SEC_DIR/ptn.yaml" \
+    PORTERMINAL_SNIPPETS_PATH="$SEC_DIR/snippets.json" \
+    PORTERMINAL_PASTE_DIR="$SEC_DIR/pastes" uv run ptn --no-tunnel ) \
+    > "$SEC_DIR/server.log" 2>&1 &
+for _ in $(seq 1 40); do
+    curl -sf -o /dev/null "http://127.0.0.1:${SEC_PORT}/" 2>/dev/null && break
+    sleep 0.5
+done
+PTN_SECURE_URL="http://127.0.0.1:${SEC_PORT}" node api-auth.e2e.mjs; apiauth_rc=$?
+kill "$(ss -ltnp 2>/dev/null | grep ":${SEC_PORT} " | grep -oP 'pid=\K[0-9]+' | head -1)" 2>/dev/null || true
 set -e
 [ "$touch_rc" -eq 0 ] && [ "$dex_rc" -eq 0 ] && [ "$fit_rc" -eq 0 ] \
     && [ "$paste_rc" -eq 0 ] && [ "$hint_rc" -eq 0 ] && [ "$toprow_rc" -eq 0 ] \
-    && [ "$copy_rc" -eq 0 ] && [ "$mobile_rc" -eq 0 ] && [ "$image_rc" -eq 0 ] && [ "$mattach_rc" -eq 0 ]
+    && [ "$copy_rc" -eq 0 ] && [ "$mobile_rc" -eq 0 ] && [ "$image_rc" -eq 0 ] && [ "$mattach_rc" -eq 0 ] && [ "$apiauth_rc" -eq 0 ]

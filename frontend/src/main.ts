@@ -16,7 +16,7 @@ import './styles/index.css';
 import { createEventBus } from '@/core/events';
 
 // Services
-import { createConfigService } from '@/services/ConfigService';
+import { createConfigService, apiFetch, requestApiToken, setApiToken } from '@/services/ConfigService';
 import { createConnectionService } from '@/services/ConnectionService';
 import { createManagementService } from '@/services/ManagementService';
 import { createTabService } from '@/services/TabService';
@@ -284,8 +284,19 @@ async function init(): Promise<void> {
     // Create services
     const configService = createConfigService();
 
+    // The API is behind the same password as the terminal. Trade the saved
+    // password for a token before loading anything, or every call below comes
+    // back 401. With no saved password the load fails, the auth overlay takes
+    // over, and the page reloads once a token exists — see onAuthSuccess.
+    const savedPassword = getSavedPassword();
+    if (savedPassword) {
+        await requestApiToken(savedPassword);
+    }
+
     // Load configuration early so it's available for component initialization
     const config = await configService.load();
+    // Remembered so a successful login knows whether this attempt came up empty.
+    const configNeedsAuth = config.needsAuth === true;
 
     // Create UI components
     const connectionStatus = createConnectionStatus();
@@ -350,6 +361,7 @@ async function init(): Promise<void> {
             console.log('Authentication failed:', error, 'attempts remaining:', attemptsRemaining);
             clearPassword();
             currentPassword = null;
+            setApiToken(null);
             connectionService?.setAuthPassword(null);
             if (attemptsRemaining > 0) {
                 authOverlay.showError(error || `Invalid password. ${attemptsRemaining} attempts remaining.`);
@@ -364,6 +376,17 @@ async function init(): Promise<void> {
             if (currentPassword) {
                 savePassword(currentPassword);
                 connectionService?.setAuthPassword(currentPassword);
+                // The API needs its own token. If the config never loaded, the
+                // page was built without buttons or snippets, so start over now
+                // that there is a credential rather than patching the UI back
+                // together piece by piece.
+                // Skip if the token was already obtained before the config
+                // load; verifying a password costs a deliberate bcrypt delay.
+                if (!savedPassword) {
+                    void requestApiToken(currentPassword).then((token) => {
+                        if (token && configNeedsAuth) window.location.reload();
+                    });
+                }
             }
             authOverlay.hide();
         },
@@ -1243,7 +1266,7 @@ function setupShutdownButton(disconnectOverlay: ReturnType<typeof createDisconne
 
         if (confirm('Shutdown server and tunnel?\n\nThis will terminate all sessions.')) {
             try {
-                const response = await fetch('/api/shutdown', { method: 'POST' });
+                const response = await apiFetch('/api/shutdown', { method: 'POST' });
                 if (response.ok) {
                     disconnectOverlay.setText('Server Shutdown');
                     disconnectOverlay.show();
