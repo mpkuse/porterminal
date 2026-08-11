@@ -39,9 +39,9 @@ def test_api_routes_are_behind_the_token(path):
 @pytest.mark.parametrize(
     "path",
     [
-        "/",              # the page has to load before anyone can log in
-        "/health",        # probes must not need a credential
-        "/api/auth",      # this is where the token comes from
+        "/",  # the page has to load before anyone can log in
+        "/health",  # probes must not need a credential
+        "/api/auth",  # this is where the token comes from
         "/static/assets/app.js",
         "/favicon.ico",
     ],

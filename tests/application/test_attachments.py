@@ -57,9 +57,7 @@ def service(tmp_path):
 
 
 def chunks_of(data: bytes, size: int = 8) -> list[str]:
-    return [
-        base64.b64encode(data[i : i + size]).decode() for i in range(0, len(data), size)
-    ]
+    return [base64.b64encode(data[i : i + size]).decode() for i in range(0, len(data), size)]
 
 
 async def upload(service, session, connection, data: bytes, upload_id: str = "u1"):
@@ -75,9 +73,7 @@ async def upload(service, session, connection, data: bytes, upload_id: str = "u1
             {"type": "attach_chunk", "id": upload_id, "data": piece},
             connection,
         )
-    await service._handle_json_message(
-        session, {"type": "attach_end", "id": upload_id}, connection
-    )
+    await service._handle_json_message(session, {"type": "attach_end", "id": upload_id}, connection)
 
 
 async def test_a_pasted_image_is_stored_and_its_path_returned(service, sample_session, tmp_path):
@@ -280,7 +276,8 @@ async def test_attachments_are_cleared_when_the_server_stops(tmp_path):
     app = SimpleNamespace(state=SimpleNamespace())
     container = SimpleNamespace(
         session_service=SimpleNamespace(
-            start=_noop, stop=_noop,
+            start=_noop,
+            stop=_noop,
             set_on_session_destroyed=lambda *_: None,
         ),
         tab_service=SimpleNamespace(close_tabs_for_session=lambda *_: []),

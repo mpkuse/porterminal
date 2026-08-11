@@ -62,9 +62,7 @@ class ApiTokenStore:
         if self._password_hash is None:
             return None
         # bcrypt is CPU-bound by design; keep it off the event loop.
-        ok = await asyncio.to_thread(
-            bcrypt.checkpw, password.encode(), self._password_hash
-        )
+        ok = await asyncio.to_thread(bcrypt.checkpw, password.encode(), self._password_hash)
         if not ok:
             await asyncio.sleep(_FAILED_ATTEMPT_DELAY_SECONDS)
             return None
