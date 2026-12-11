@@ -78,7 +78,7 @@
         <!-- Opens the system picker, which offers the gallery, the camera and
              the file manager. Hidden: the toolbar button stands in for it. -->
         <input type="file" id="attach-input" hidden>
-        <div id="toolbar">
+        <div id="toolbar" hidden>
             <div class="toolbar-row" id="toolbar-row1">
                 <button class="tool-btn" id="btn-escape">Esc</button>
                 <!-- Generated buttons inserted here -->
@@ -164,6 +164,24 @@
                 <!-- General Section -->
                 <div class="settings-section">
                     <div class="settings-section-title">General</div>
+                    <div class="settings-item">
+                        <label class="settings-label" for="settings-shortcut-rows">
+                            <span class="settings-text">Show shortcut rows</span>
+                        </label>
+                        <label class="toggle-switch">
+                            <input type="checkbox" id="settings-shortcut-rows" role="switch" aria-controls="toolbar">
+                            <span class="toggle-slider"></span>
+                        </label>
+                    </div>
+                    <div class="settings-item hidden" id="settings-tab-autohide-item">
+                        <label class="settings-label" for="settings-tab-autohide">
+                            <span class="settings-text">Auto-hide tab bar</span>
+                        </label>
+                        <label class="toggle-switch">
+                            <input type="checkbox" id="settings-tab-autohide" role="switch" aria-controls="top-bar">
+                            <span class="toggle-slider"></span>
+                        </label>
+                    </div>
                     <div class="settings-item" id="settings-compose-item">
                         <label class="settings-label" for="settings-compose">
                             <span class="settings-text">Compose Mode</span>

@@ -3,6 +3,31 @@
  */
 
 import { TOOLBAR_ROW1, TOOLBAR_ROW2, type KeyConfig } from '@/config/keys';
+import { getShortcutRowsVisible, setShortcutRowsVisible } from '@/utils/storage';
+
+export function setupShortcutRows(onHide: () => void): void {
+    const toolbar = document.getElementById('toolbar');
+    const toggle = document.querySelector<HTMLInputElement>('#settings-shortcut-rows');
+    if (!toolbar || !toggle) return;
+
+    const desktop = window.matchMedia('(pointer: fine) and (min-width: 768px)');
+    let preference = getShortcutRowsVisible();
+
+    const apply = (): void => {
+        const visible = preference ?? !desktop.matches;
+        toggle.checked = visible;
+        if (!visible && !toolbar.hidden) onHide();
+        toolbar.hidden = !visible;
+    };
+
+    toggle.addEventListener('change', () => {
+        preference = toggle.checked;
+        setShortcutRowsVisible(preference);
+        apply();
+    });
+    desktop.addEventListener('change', apply);
+    apply();
+}
 
 // Explicit layout order for row 1 (between Esc and Enter, relative to Backspace)
 const ROW1_BEFORE_BACKSPACE = ['1', '2', '3', 'Tab', '/', 'Delete'];
