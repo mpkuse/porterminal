@@ -1308,31 +1308,28 @@ const TOOLBAR_REVEAL_DWELL_MS = 260;
 
 function setupDesktopToolbarAutohide(): void {
     const app = document.getElementById('app');
-    const hoverZone = document.getElementById('top-hover-zone');
     const topBar = document.getElementById('top-bar');
     const btn = document.getElementById('btn-toolbar-autohide') as HTMLButtonElement | null;
     const toggle = document.querySelector<HTMLInputElement>('#settings-tab-autohide');
-    const settingsItem = document.getElementById('settings-tab-autohide-item');
-    if (!app || !hoverZone || !topBar || !btn || !toggle || !settingsItem) return;
+    if (!app || !topBar || !btn || !toggle) return;
 
-    const desktopQuery = window.matchMedia('(hover: hover) and (pointer: fine) and (min-width: 768px)');
+    const hoverQuery = window.matchMedia('(any-hover: hover) and (any-pointer: fine)');
+    let usingMouse = hoverQuery.matches;
     let autohide = getDesktopToolbarAutohide();
     let revealTimer: ReturnType<typeof setTimeout> | null = null;
 
     const setRevealed = (revealed: boolean): void => {
-        if (!desktopQuery.matches || !autohide) {
+        if (!usingMouse || !autohide) {
             app.classList.remove('desktop-toolbar-revealed');
             return;
         }
         app.classList.toggle('desktop-toolbar-revealed', revealed);
     };
 
-    // The hover strip cannot receive pointer events — it lies over the
-    // terminal's first row, and Zellij's tab bar has to stay clickable there —
-    // so reveal is decided by where the pointer is, not by what it is over.
-    const hoverZoneHeight = (): number => hoverZone.getBoundingClientRect().height || 10;
+    // Track the top edge without putting a hit target over the first terminal row.
+    const revealZoneHeight = 10;
     let pointerY = Number.POSITIVE_INFINITY;
-    const pointerInRevealZone = (): boolean => pointerY <= hoverZoneHeight();
+    const pointerInRevealZone = (): boolean => pointerY <= revealZoneHeight;
 
     const scheduleHide = (): void => {
         if (revealTimer) clearTimeout(revealTimer);
@@ -1344,10 +1341,9 @@ function setupDesktopToolbarAutohide(): void {
     };
 
     const applyState = (): void => {
-        const enabled = desktopQuery.matches && autohide;
+        const enabled = usingMouse && autohide;
         toggle.checked = autohide;
-        settingsItem.classList.toggle('hidden', !desktopQuery.matches);
-        btn.classList.toggle('hidden', !desktopQuery.matches);
+        btn.classList.toggle('hidden', !usingMouse);
         app.classList.toggle('desktop-toolbar-autohide', enabled);
         btn.classList.toggle('active', autohide);
         btn.setAttribute('aria-pressed', autohide ? 'true' : 'false');
@@ -1387,7 +1383,23 @@ function setupDesktopToolbarAutohide(): void {
         dwellTimer = null;
     };
 
-    document.addEventListener('mousemove', (event: MouseEvent) => {
+    const setUsingMouse = (value: boolean): void => {
+        if (usingMouse === value) return;
+        usingMouse = value;
+        cancelDwell();
+        pointerY = Number.POSITIVE_INFINITY;
+        applyState();
+    };
+
+    // DeX can report a touch-only primary pointer even with a mouse attached.
+    document.addEventListener('pointermove', (event) => {
+        if (event.pointerType !== 'mouse') return;
+        if (!usingMouse) {
+            setUsingMouse(true);
+            // Keep the terminal under the pointer for the first click after touch.
+            setRevealed(true);
+            scheduleHide();
+        }
         const wasInZone = pointerInRevealZone();
         pointerY = event.clientY;
         const isInZone = pointerInRevealZone();
@@ -1410,7 +1422,13 @@ function setupDesktopToolbarAutohide(): void {
     topBar.addEventListener('mouseenter', () => setRevealed(true));
     topBar.addEventListener('mouseleave', scheduleHide);
 
-    desktopQuery.addEventListener('change', applyState);
+    // Finish the tap at its original terminal coordinates before repinning.
+    document.addEventListener('pointerup', (event) => {
+        if (event.pointerType !== 'mouse' && usingMouse) {
+            requestAnimationFrame(() => setUsingMouse(false));
+        }
+    }, { passive: true, capture: true });
+    hoverQuery.addEventListener('change', () => setUsingMouse(hoverQuery.matches));
     applyState();
 }
 

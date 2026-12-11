@@ -213,10 +213,6 @@ html, body {
     overscroll-behavior: none;
 }
 
-#top-hover-zone {
-    display: none;
-}
-
 /* ========== TOP BAR / TAB BAR (Elegant style) ========== */
 #top-bar {
     display: flex;
@@ -226,6 +222,31 @@ html, body {
     background: linear-gradient(to bottom, var(--bg-gradient-top), var(--bg-gradient-bottom));
     border-bottom: 1px solid var(--border-subtle);
     flex-shrink: 0;
+}
+
+#app.desktop-toolbar-autohide #top-bar {
+    position: fixed;
+    z-index: 30;
+    transition: transform var(--transition-fast), opacity var(--transition-fast);
+    top: 0;
+    left: 0;
+    right: 0;
+    transform: translateY(-100%);
+    opacity: 0;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+#app.desktop-toolbar-autohide.desktop-toolbar-revealed #top-bar,
+#app.desktop-toolbar-autohide #top-bar:focus-within,
+#app.desktop-toolbar-autohide #top-bar:hover {
+    transform: translateY(0);
+    opacity: 1;
+}
+
+#app.desktop-toolbar-autohide.desktop-toolbar-revealed #terminal-container,
+#app.desktop-toolbar-autohide:has(#top-bar:focus-within) #terminal-container,
+#app.desktop-toolbar-autohide:has(#top-bar:hover) #terminal-container {
+    padding-top: var(--top-bar-height, var(--row-height));
 }
 
 #tab-bar {
@@ -368,6 +389,10 @@ html, body {
 
 /* Touch devices: give tabs a finger-sized hit target so switching is easy. */
 @media (pointer: coarse) {
+    #app {
+        --top-bar-height: 42px;
+    }
+
     #top-bar,
     #top-bar #tab-bar {
         height: 42px;
@@ -518,7 +543,24 @@ html, body {
 }
 
 #btn-toolbar-autohide {
-    display: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 24px;
+    min-width: 28px;
+    padding: 0;
+}
+
+#btn-toolbar-autohide svg {
+    width: 14px;
+    height: 14px;
+    transition: transform var(--transition-fast), opacity var(--transition-fast);
+}
+
+#btn-toolbar-autohide.active svg {
+    transform: rotate(35deg);
+    opacity: 0.85;
 }
 
 #btn-toolbar-autohide.active {
@@ -1692,50 +1734,6 @@ html, body {
 }
 
 @media (pointer: fine) and (min-width: 768px) {
-    #top-hover-zone {
-        display: block;
-        position: fixed;
-        top: 0;
-        left: 0;
-        right: 0;
-        height: 10px;
-        z-index: 29;
-        /* Must not swallow clicks. When the bar is hidden the terminal starts at
-         * y=0, so this strip sits directly over its first row — which is where
-         * Zellij draws its tab bar. Catching the pointer here made those tabs
-         * unclickable. Reveal is driven by pointer position instead (main.ts). */
-        pointer-events: none;
-    }
-
-    #top-bar {
-        position: relative;
-        z-index: 30;
-        transition: transform var(--transition-fast), opacity var(--transition-fast);
-    }
-
-    #app.desktop-toolbar-autohide #top-bar {
-        position: fixed;
-        top: 0;
-        left: 0;
-        right: 0;
-        transform: translateY(-100%);
-        opacity: 0;
-        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
-    }
-
-    #app.desktop-toolbar-autohide.desktop-toolbar-revealed #top-bar,
-    #app.desktop-toolbar-autohide #top-bar:focus-within,
-    #app.desktop-toolbar-autohide #top-bar:hover {
-        transform: translateY(0);
-        opacity: 1;
-    }
-
-    #app.desktop-toolbar-autohide.desktop-toolbar-revealed #terminal-container,
-    #app.desktop-toolbar-autohide:has(#top-bar:focus-within) #terminal-container,
-    #app.desktop-toolbar-autohide:has(#top-bar:hover) #terminal-container {
-        padding-top: var(--row-height);
-    }
-
     #tab-bar {
         justify-content: flex-start;
     }
@@ -1768,27 +1766,6 @@ html, body {
         margin-left: auto;
         padding: 0 10px 0 8px;
         border-left: 1px solid var(--border-subtle);
-    }
-
-    #btn-toolbar-autohide {
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        width: 28px;
-        height: 24px;
-        min-width: 28px;
-        padding: 0;
-    }
-
-    #btn-toolbar-autohide svg {
-        width: 14px;
-        height: 14px;
-        transition: transform var(--transition-fast), opacity var(--transition-fast);
-    }
-
-    #btn-toolbar-autohide.active svg {
-        transform: rotate(35deg);
-        opacity: 0.85;
     }
 
     #btn-compose,
