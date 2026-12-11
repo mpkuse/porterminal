@@ -443,7 +443,8 @@ class TerminalService:
 
             # Snapshot buffer while under lock (ensures consistency with broadcast)
             # Note: session_info is sent by the caller (app.py) to include tab_id
-            if not skip_buffer and not session.output_buffer.is_empty:
+            # An empty screen can still have active mouse and alternate-screen modes.
+            if not skip_buffer:
                 buffered = session.get_buffered_output()
 
         # Replay buffer OUTSIDE lock to avoid blocking other clients during I/O

@@ -13,6 +13,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Settings also offers the tab bar's existing auto-hide preference. Both choices
   are saved in the browser.
 
+### Fixed
+
+- Reloading a terminal running Herdr restores mouse reporting, so clicks in
+  Herdr's tab list and panes continue working after reconnecting.
+
 ## [0.5.3] - 2026-01-20
 
 ### Fixed

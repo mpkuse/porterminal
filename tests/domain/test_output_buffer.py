@@ -214,3 +214,37 @@ class TestAltScreenVariant1049:
         assert b"vim file.txt" in result
         assert b"Hello world" not in result
         assert b"~" not in result
+
+
+class TestMouseReplay:
+    def test_herdr_redraw_keeps_mouse_protocol_and_encoding(self):
+        buf = OutputBuffer()
+        output = b"shell\x1b[?1049h\x1b[?1003;1006hfirst\x1b[2Jtabs"
+        expected = b"\x1b[?1049h\x1b[?1003h\x1b[?1006htabs"
+        for byte in output:
+            buf.add(bytes([byte]))
+        assert buf.get_all() == expected
+
+    def test_switch_screen_in_same_read_keeps_text_after_exit(self):
+        buf = OutputBuffer()
+        buf.add(b"shell\x1b[?1049;1003;1006happ\x1b[?1003;1006;1049l prompt")
+        assert buf.get_all() == b"\x1b[?1049l\x1b[?1003l\x1b[?1006lshell prompt"
+
+    def test_modes_survive_history_eviction(self):
+        buf = OutputBuffer(max_bytes=8)
+        buf.add(b"\x1b[?1003;1006h01234567")
+        buf.add(b"new")
+        assert buf.get_all() == b"\x1b[?1003h\x1b[?1006hnew"
+
+    def test_reset_and_partial_sequence(self):
+        buf = OutputBuffer()
+        buf.add(b"\x1b[?1049;1003;1006happ\x1b")
+        assert buf.get_all().endswith(b"app\x1b")
+        buf.add(b"cnew shell")
+        assert buf.get_all() == b"\x1bcnew shell"
+        assert not buf.in_alt_screen
+
+    def test_mixed_modes_preserve_other_controls_and_last_encoding(self):
+        buf = OutputBuffer()
+        buf.add(b"\x1b[?25;1000;1006h\x1b[?1002;1016htext")
+        assert buf.get_all() == b"\x1b[?1002h\x1b[?1016h\x1b[?25htext"
