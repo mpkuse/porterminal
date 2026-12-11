@@ -48,7 +48,7 @@ import { createTextViewOverlay } from '@/ui/TextViewOverlay';
 import { createUpdateOverlay } from '@/ui/UpdateOverlay';
 import { createSettingsOverlay } from '@/ui/SettingsOverlay';
 import { createSnippetsOverlay } from '@/ui/SnippetsOverlay';
-import { renderToolbar } from '@/ui/Toolbar';
+import { renderToolbar, setupShortcutRows } from '@/ui/Toolbar';
 import { showToast } from '@/utils/toast';
 
 // Storage
@@ -812,6 +812,7 @@ async function init(): Promise<void> {
     updateTabNavButtons();
 
     setupDesktopToolbarAutohide();
+    setupShortcutRows(modifierManager.reset);
 
     // Render custom buttons from config (supports multiple rows)
     renderCustomButtons(config.buttons);
@@ -1310,9 +1311,11 @@ function setupDesktopToolbarAutohide(): void {
     const hoverZone = document.getElementById('top-hover-zone');
     const topBar = document.getElementById('top-bar');
     const btn = document.getElementById('btn-toolbar-autohide') as HTMLButtonElement | null;
-    if (!app || !hoverZone || !topBar || !btn) return;
+    const toggle = document.querySelector<HTMLInputElement>('#settings-tab-autohide');
+    const settingsItem = document.getElementById('settings-tab-autohide-item');
+    if (!app || !hoverZone || !topBar || !btn || !toggle || !settingsItem) return;
 
-    const desktopQuery = window.matchMedia('(pointer: fine) and (min-width: 768px)');
+    const desktopQuery = window.matchMedia('(hover: hover) and (pointer: fine) and (min-width: 768px)');
     let autohide = getDesktopToolbarAutohide();
     let revealTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -1342,6 +1345,9 @@ function setupDesktopToolbarAutohide(): void {
 
     const applyState = (): void => {
         const enabled = desktopQuery.matches && autohide;
+        toggle.checked = autohide;
+        settingsItem.classList.toggle('hidden', !desktopQuery.matches);
+        btn.classList.toggle('hidden', !desktopQuery.matches);
         app.classList.toggle('desktop-toolbar-autohide', enabled);
         btn.classList.toggle('active', autohide);
         btn.setAttribute('aria-pressed', autohide ? 'true' : 'false');
@@ -1357,15 +1363,17 @@ function setupDesktopToolbarAutohide(): void {
         }
     };
 
-    btn.addEventListener('click', () => {
-        autohide = !autohide;
+    const changeAutohide = (enabled: boolean): void => {
+        autohide = enabled;
         setDesktopToolbarAutohide(autohide);
         applyState();
         if (autohide) {
             setRevealed(true);
             scheduleHide();
         }
-    });
+    };
+    btn.addEventListener('click', () => changeAutohide(!autohide));
+    toggle.addEventListener('change', () => changeAutohide(toggle.checked));
 
     // Reveal on a deliberate pause at the top edge, not on merely passing
     // through. The bar covers the terminal's first row once shown, and that row

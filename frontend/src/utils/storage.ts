@@ -74,6 +74,7 @@ const COMPOSE_MODE_KEY = 'ptn_compose_mode';
 const LIGHT_MODE_KEY = 'ptn_light_mode';
 const TERMINAL_FONT_SIZE_KEY = 'ptn_terminal_font_size';
 const DESKTOP_TOOLBAR_AUTOHIDE_KEY = 'ptn_desktop_toolbar_autohide';
+const SHORTCUT_ROWS_VISIBLE_KEY = 'ptn_shortcut_rows_visible';
 
 /**
  * Check if user has explicitly set a compose mode preference.
@@ -165,23 +166,39 @@ export function setTerminalFontSize(size: number): void {
     }
 }
 
-// ========== Desktop Toolbar Storage ==========
+// ========== Toolbar Preferences ==========
 
-export function getDesktopToolbarAutohide(): boolean {
+function getToolbarPreference(key: string): boolean | null {
     try {
-        const value = localStorage.getItem(DESKTOP_TOOLBAR_AUTOHIDE_KEY);
-        return value === null ? true : value === 'true';
+        const value = localStorage.getItem(key);
+        return value === null ? null : value === 'true';
     } catch {
-        return true;
+        return null;
     }
 }
 
-export function setDesktopToolbarAutohide(enabled: boolean): void {
+function setToolbarPreference(key: string, enabled: boolean): void {
     try {
-        localStorage.setItem(DESKTOP_TOOLBAR_AUTOHIDE_KEY, enabled ? 'true' : 'false');
+        localStorage.setItem(key, String(enabled));
     } catch {
         // Ignore errors
     }
+}
+
+export function getDesktopToolbarAutohide(): boolean {
+    return getToolbarPreference(DESKTOP_TOOLBAR_AUTOHIDE_KEY) ?? true;
+}
+
+export function setDesktopToolbarAutohide(enabled: boolean): void {
+    setToolbarPreference(DESKTOP_TOOLBAR_AUTOHIDE_KEY, enabled);
+}
+
+export function getShortcutRowsVisible(): boolean | null {
+    return getToolbarPreference(SHORTCUT_ROWS_VISIBLE_KEY);
+}
+
+export function setShortcutRowsVisible(visible: boolean): void {
+    setToolbarPreference(SHORTCUT_ROWS_VISIBLE_KEY, visible);
 }
 
 // ========== Disabled Buttons Storage ==========

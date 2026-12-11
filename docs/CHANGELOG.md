@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Settings can show or hide both bottom shortcut rows. On desktops with hover,
+  Settings also offers the tab bar's existing auto-hide preference. Both choices
+  are saved in the browser.
+
 ## [0.5.3] - 2026-01-20
 
 ### Fixed
