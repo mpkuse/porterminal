@@ -19,8 +19,6 @@
 </head>
 <body>
     <div id="app">
-        <div id="top-hover-zone"></div>
-
         <!-- Tab Bar with terminal controls -->
         <div id="top-bar">
             <div id="tab-bar">
@@ -35,7 +33,7 @@
                 <button id="btn-font-down" title="Smaller text">A−</button>
                 <span id="font-size-label"></span>
                 <button id="btn-font-up" title="Larger text">A+</button>
-                <button id="btn-toolbar-autohide" title="Pin desktop top bar" aria-label="Pin desktop top bar">
+                <button id="btn-toolbar-autohide" class="hidden" title="Pin desktop top bar" aria-label="Pin desktop top bar">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                         <path d="M9 3h6"/>
                         <path d="M10 3v6l-3 3v1h10v-1l-3-3V3"/>
@@ -173,12 +171,13 @@
                             <span class="toggle-slider"></span>
                         </label>
                     </div>
-                    <div class="settings-item hidden" id="settings-tab-autohide-item">
+                    <div class="settings-item">
                         <label class="settings-label" for="settings-tab-autohide">
                             <span class="settings-text">Auto-hide tab bar</span>
+                            <span class="settings-desc" id="tab-autohide-hint">Hover at the top to reveal. Touch keeps the bar visible.</span>
                         </label>
                         <label class="toggle-switch">
-                            <input type="checkbox" id="settings-tab-autohide" role="switch" aria-controls="top-bar">
+                            <input type="checkbox" id="settings-tab-autohide" role="switch" aria-label="Auto-hide tab bar" aria-describedby="tab-autohide-hint" aria-controls="top-bar">
                             <span class="toggle-slider"></span>
                         </label>
                     </div>

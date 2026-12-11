@@ -51,7 +51,10 @@ try {
     await phone.locator('#btn-ctrl').tap();
     assert.ok(await phone.locator('#btn-ctrl').evaluate(el => el.classList.contains('sticky')));
     await phone.locator('#btn-settings').tap();
-    assert.equal(await phone.locator('#settings-tab-autohide-item').isVisible(), false);
+    const phoneAutohide = phone.getByRole('switch', { name: 'Auto-hide tab bar' });
+    assert.ok(await phoneAutohide.isChecked());
+    await phone.getByText('Auto-hide tab bar', { exact: true }).tap();
+    assert.equal(await phoneAutohide.isChecked(), false);
     await phone.getByText('Show shortcut rows', { exact: true }).tap();
     await expectRows(phone, false);
     assert.equal(await phone.locator('#btn-ctrl').evaluate(el => el.classList.contains('sticky')), false);
@@ -59,9 +62,22 @@ try {
     await load(phone);
     await expectRows(phone, false);
     await phone.locator('#btn-settings').tap();
+    assert.equal(await phoneAutohide.isChecked(), false);
+    await phone.getByText('Auto-hide tab bar', { exact: true }).tap();
     await phone.getByText('Show shortcut rows', { exact: true }).tap();
     await expectRows(phone, true);
-    console.log('PASS touch defaults, terminal refit, modifier reset and restoring the rows after reload');
+    await phone.locator('#settings-close').tap();
+    const barBottom = () => phone.locator('#top-bar').evaluate(el => el.getBoundingClientRect().bottom);
+    assert.ok(await barBottom() > 0);
+    // Actual mouse input on a touch-primary, narrow viewport, as on windowed DeX.
+    await phone.mouse.move(190, 500);
+    await phone.waitForFunction(() => document.getElementById('top-bar').getBoundingClientRect().bottom <= 0);
+    await phone.mouse.move(190, 3);
+    await phone.waitForFunction(() => document.getElementById('top-bar').getBoundingClientRect().top >= 0);
+    await phone.touchscreen.tap(190, 500);
+    await phone.waitForFunction(() => !document.getElementById('app').classList.contains('desktop-toolbar-autohide'));
+    assert.ok(await barBottom() > 0);
+    console.log('PASS touch settings, terminal refit, DeX mouse hover and switching back to touch');
 } finally {
     await browser.close();
 }
